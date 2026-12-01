@@ -55,7 +55,7 @@ private:
         bool external = false;
         bool finished = false;
         bool ownsFrontendTools = false;
-        quint64 pendingToolSequence = 0;
+        quint64 submittedToolSequence = 0;
         QString title;
         QString state;
         QString draft;
@@ -73,8 +73,6 @@ private:
         QJsonArray instructions;
         QString binaryInfo;
         QString functionCount;
-        QString toolResult;
-        QString toolError;
         QString actionError;
         QWidget *page = nullptr;
         QLabel *statusLabel = nullptr;
@@ -82,7 +80,6 @@ private:
         QWidget *approvalPanel = nullptr;
         QLabel *approvalLabel = nullptr;
         QPlainTextEdit *approvalDetails = nullptr;
-        QPushButton *approveButton = nullptr;
         QPushButton *declineButton = nullptr;
     };
 
@@ -108,9 +105,8 @@ private:
     void renderTask(TaskView *view);
     void updateApprovalPanel(TaskView *view);
     void captureContext(TaskView *view, RVA address);
-    void validateToolCall(TaskView *view);
-    void answerFrontendTool(TaskView *view, const QString &result);
-    void approveTask(TaskView *view);
+    QString frontendToolResult(const TaskView &view) const;
+    void answerFrontendTool(TaskView *view, quint64 sequence);
     void declineTask(TaskView *view);
     void interruptTask(TaskView *view);
     bool runTaskAction(TaskView *view, const QString &command, const QString &expected);
