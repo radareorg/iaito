@@ -14,8 +14,10 @@
 #include <QClipboard>
 #include <QContextMenuEvent>
 #include <QFileInfo>
+#include <QImage>
 #include <QInputDialog>
 #include <QPlainTextEdit>
+#include <QScrollBar>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -179,7 +181,9 @@ private slots:
         TestDecompilerWidget widget(&main);
         widget.getSeekable()->setSynchronization(false);
         auto *edit = widget.findChild<QPlainTextEdit *>("textEdit");
-        QVERIFY(edit);
+        auto *gutter = widget.findChild<QWidget *>("decompilerFoldArea");
+        QVERIFY(edit && gutter);
+        const int foldWidth = gutter->width();
         QVERIFY(widget.showCode(Core()->getDecompilerById("pdc")->decompileSync(0)));
         const QString plain = edit->toPlainText();
         QVERIFY(plain.contains("eax = 0x2a"));
@@ -204,7 +208,7 @@ private slots:
         QCOMPARE(assemblyAction->isChecked(), disassembly);
 
         const QString row = lineContaining(edit, "eax = 0x2a");
-        QCOMPARE(row.contains(RAddressString(4)), addresses);
+        QCOMPARE(gutter->width() > foldWidth, addresses);
         QCOMPARE(row.contains("mov eax, 0x2a"), disassembly);
         const int token = disassembly ? edit->toPlainText().indexOf("mov eax, 0x2a")
                                       : edit->toPlainText().indexOf("eax = 0x2a");
@@ -218,6 +222,7 @@ private slots:
         widget.setAddressColumnVisible(false);
         widget.setDisassemblyColumnVisible(false);
         QCOMPARE(edit->toPlainText(), plain);
+        QCOMPARE(gutter->width(), foldWidth);
         QCOMPARE(widget.getSeekable()->getOffset(), RVA(4));
     }
 
@@ -256,7 +261,6 @@ private slots:
         auto *edit = widget.findChild<QPlainTextEdit *>("textEdit");
         QVERIFY(edit);
         // An offset annotation spanning several lines applies to each line.
-        QCOMPARE(lineContaining(edit, "return;").contains(RAddressString(0)), addresses);
         QCOMPARE(lineContaining(edit, "return;").contains("push rbp"), disassembly);
 
         // Exercise repeated remapping while a context reference is selected.
@@ -304,6 +308,65 @@ private slots:
         QVERIFY(edit);
         QVERIFY(widget.showCode(Decompiler::makeWarning("No function found")));
         QCOMPARE(edit->toPlainText(), QString("No function found"));
+    }
+
+    void addressesStayPinnedDuringHorizontalScroll()
+    {
+        const QString firstLine = QStringLiteral("first(") + QString(512, QLatin1Char('x')) + ");";
+        const QString text = firstLine + '\n' + QString("padding();\n").repeated(80) + "last();\n";
+        RCodeMeta *code = r_codemeta_new(text.toUtf8().constData());
+        auto *first = r_codemeta_item_new();
+        first->type = R_CODEMETA_TYPE_OFFSET;
+        first->start = 0;
+        first->end = firstLine.size();
+        first->offset.offset = 0;
+        r_codemeta_add_item(code, first);
+        auto *last = r_codemeta_item_new();
+        last->type = R_CODEMETA_TYPE_OFFSET;
+        last->start = text.indexOf("last");
+        last->end = text.size();
+        last->offset.offset = 0x20;
+        r_codemeta_add_item(code, last);
+
+        MainWindow main;
+        TestDecompilerWidget widget(&main);
+        widget.getSeekable()->setSynchronization(false);
+        widget.setParent(nullptr);
+        widget.resize(600, 300);
+        widget.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&widget));
+        auto *edit = widget.findChild<QPlainTextEdit *>("textEdit");
+        auto *gutter = widget.findChild<QWidget *>("decompilerFoldArea");
+        QVERIFY(edit && gutter);
+        const int foldWidth = gutter->width();
+        widget.setAddressColumnVisible(true);
+        QVERIFY(widget.showCode(code));
+        QCOMPARE(edit->toPlainText(), text);
+        QVERIFY(gutter->width() > foldWidth);
+        auto addressImage = [gutter, foldWidth]() {
+            return gutter->grab(QRect(foldWidth, 0, gutter->width() - foldWidth, gutter->height()))
+                .toImage();
+        };
+        auto *horizontal = edit->horizontalScrollBar();
+        QVERIFY(horizontal->maximum() > 0);
+        const QImage initial = addressImage();
+        QImage blank = initial;
+        blank.fill(initial.pixelColor(0, 0));
+        QVERIFY(initial != blank);
+        horizontal->setValue(horizontal->maximum());
+        QVERIFY(horizontal->value() > 0);
+        QCOMPARE(addressImage(), initial);
+
+        auto *vertical = edit->verticalScrollBar();
+        QVERIFY(vertical->maximum() > 0);
+        vertical->setValue(vertical->maximum());
+        const QImage afterVerticalScroll = addressImage();
+        QVERIFY(afterVerticalScroll != blank);
+        QVERIFY(afterVerticalScroll != initial);
+
+        widget.setAddressColumnVisible(false);
+        QCOMPARE(gutter->width(), foldWidth);
+        QVERIFY(horizontal->value() > 0);
     }
 
     void hoverAndFollowReference_data()

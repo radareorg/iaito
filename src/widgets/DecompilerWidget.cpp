@@ -1969,7 +1969,8 @@ static RCodeMeta *copyCodeMetaWithColumns(
     RCodeMeta *source,
     bool showAddresses,
     bool showDisassembly,
-    QHash<RVA, QString> &disassemblyCache)
+    QHash<RVA, QString> &disassemblyCache,
+    QStringList &addresses)
 {
     RCodeMeta *display = copyCodeMeta(source);
     QString text(display->code);
@@ -1978,49 +1979,38 @@ static RCodeMeta *copyCodeMetaWithColumns(
         return display;
     }
 
-    int addressWidth = RAddressString(0).size();
     int disassemblyWidth = 0;
     for (DecompilerColumnLine &line : lines) {
-        if (line.address != RVA_INVALID) {
-            addressWidth
-                = std::max(addressWidth, static_cast<int>(RAddressString(line.address).size()));
-            if (showDisassembly) {
-                auto instruction = disassemblyCache.constFind(line.address);
-                if (instruction == disassemblyCache.constEnd()) {
-                    const QString assembly
-                        = Core()
-                              ->cmdRawAt(
-                                  "pi 1 @e:scr.color=0,scr.html=false,asm.pseudo=false,"
-                                  "asm.esil=false,asm.addr=false",
-                                  line.address)
-                              .simplified();
-                    instruction = disassemblyCache.insert(line.address, assembly);
-                }
-                line.disassembly = instruction.value();
-                disassemblyWidth
-                    = std::max(disassemblyWidth, static_cast<int>(line.disassembly.size()));
-            }
+        if (showAddresses) {
+            addresses.append(line.address == RVA_INVALID ? QString() : RAddressString(line.address));
         }
+        if (showDisassembly && line.address != RVA_INVALID) {
+            auto instruction = disassemblyCache.constFind(line.address);
+            if (instruction == disassemblyCache.constEnd()) {
+                const QString assembly
+                    = Core()
+                          ->cmdRawAt(
+                              "pi 1 @e:scr.color=0,scr.html=false,asm.pseudo=false,"
+                              "asm.esil=false,asm.addr=false",
+                              line.address)
+                          .simplified();
+                instruction = disassemblyCache.insert(line.address, assembly);
+            }
+            line.disassembly = instruction.value();
+            disassemblyWidth = std::max(disassemblyWidth, static_cast<int>(line.disassembly.size()));
+        }
+    }
+    if (!showDisassembly) {
+        return display;
     }
 
     QString rendered;
-    const int prefixWidth = (showAddresses ? addressWidth + 2 : 0)
-                            + (showDisassembly ? disassemblyWidth + 3 : 0);
+    const int prefixWidth = disassemblyWidth + 3;
     rendered.reserve(text.size() + lines.size() * prefixWidth);
     size_t inserted = 0;
     for (DecompilerColumnLine &line : lines) {
-        QString prefix;
-        if (showAddresses) {
-            prefix
-                = line.address == RVA_INVALID
-                      ? QString(addressWidth, QLatin1Char(' '))
-                      : RAddressString(line.address).rightJustified(addressWidth, QLatin1Char(' '));
-            prefix.append(QStringLiteral("  "));
-        }
-        if (showDisassembly) {
-            prefix.append(line.disassembly.leftJustified(disassemblyWidth, QLatin1Char(' ')));
-            prefix.append(QStringLiteral(" | "));
-        }
+        const QString prefix = line.disassembly.leftJustified(disassemblyWidth, QLatin1Char(' '))
+                               + QStringLiteral(" | ");
         line.shiftBefore = inserted;
         line.shiftInLine = inserted + static_cast<size_t>(prefix.size());
         inserted += static_cast<size_t>(prefix.size());
@@ -2092,11 +2082,13 @@ void DecompilerWidget::updateDisplayedCode(bool preserveFolds)
     if (syntaxHighlighter) {
         syntaxHighlighter->setDocument(nullptr);
     }
-    this->code.reset(
-        showAddressColumn || showDisassemblyColumn
-            ? copyCodeMetaWithColumns(
-                  sourceCode.get(), showAddressColumn, showDisassemblyColumn, disassemblyCache)
-            : copyCodeMeta(sourceCode.get()));
+    QStringList addresses;
+    if (showAddressColumn || showDisassemblyColumn) {
+        code.reset(copyCodeMetaWithColumns(
+            sourceCode.get(), showAddressColumn, showDisassemblyColumn, disassemblyCache, addresses));
+    } else {
+        code.reset(copyCodeMeta(sourceCode.get()));
+    }
     const QString text = QString::fromUtf8(code->code);
     setHighlighter(hasCodeMetaSyntaxHighlights(this->code.get()));
 
@@ -2105,7 +2097,8 @@ void DecompilerWidget::updateDisplayedCode(bool preserveFolds)
     // issues), temporarily detach the highlighter, update the document, then
     // reattach and schedule a queued rehighlight. This minimizes the risk of
     // crashes in the regex engine during synchronous document updates.
-    ui->textEdit->setDecompiledCode(text, QString::fromUtf8(sourceCode->code), preserveFolds);
+    const QString source = QString::fromUtf8(sourceCode->code);
+    ui->textEdit->setDecompiledCode(text, source, preserveFolds, addresses);
     updateCursorContext(ui->textEdit->textCursor());
     connectCursorPositionChanged(true);
 

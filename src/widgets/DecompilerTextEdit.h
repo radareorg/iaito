@@ -3,6 +3,7 @@
 
 #include <QMap>
 #include <QPlainTextEdit>
+#include <QStringList>
 #include <QVector>
 
 class DecompilerTextEdit : public QPlainTextEdit
@@ -12,7 +13,11 @@ class DecompilerTextEdit : public QPlainTextEdit
 public:
     explicit DecompilerTextEdit(QWidget *parent = nullptr);
 
-    void setDecompiledCode(const QString &text, const QString &source, bool preserveFolds);
+    void setDecompiledCode(
+        const QString &text,
+        const QString &source,
+        bool preserveFolds,
+        const QStringList &addresses = {});
     bool isFolded(int line) const;
     bool isFoldable(int line) const;
 
@@ -44,6 +49,9 @@ private:
     QVector<FoldRegion> regions;
     QMap<int, int> matchingBraces;
     QString foldingSource;
+    QStringList lineAddresses;
+    int addressWidth = 0;
+    int foldWidth = 0;
     bool updatingCode = false;
 
     int foldForLine(int line) const;
@@ -51,6 +59,7 @@ private:
     void findFoldRegions(const QString &source);
     void applyFolding();
     void revealCursor();
+    void updateGutterWidths();
     void updateFoldAreaGeometry();
     void paintFoldArea();
 };
