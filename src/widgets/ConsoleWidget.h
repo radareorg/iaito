@@ -13,6 +13,7 @@
 #include <memory>
 
 class QCompleter;
+class QProcess;
 class QToolButton;
 class QShortcut;
 
@@ -77,6 +78,7 @@ private:
     void invalidateHistoryPosition();
     void removeLastLine();
     void executeCommand(const QString &input);
+    void runPackageManager(const QString &arguments);
     enum class Language { R2, JavaScript, Sql };
     void setLanguage(Language language);
     void sendToStdin(const QString &input);
@@ -89,6 +91,7 @@ private:
     void redirectOutput();
 
     QSharedPointer<CommandTask> commandTask;
+    QProcess *packageManagerProcess = nullptr;
 
     std::unique_ptr<Ui::ConsoleWidget> ui;
     QAction *actionWrapLines;

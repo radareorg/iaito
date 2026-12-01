@@ -12,6 +12,10 @@
 #include <QCheckBox>
 #include <QCompleter>
 #include <QDesktopServices>
+#include <QDir>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QJsonArray>
@@ -20,6 +24,7 @@
 #include <QJsonParseError>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -326,18 +331,68 @@ void R2AIWidget::updateAvailability()
     r2aiAvailable = !Core()->cmd("Lc~^r2ai").trimmed().isEmpty();
     frontendToolsAvailable = r2aiAvailable
                              && Core()->cmd("r2ai -s?").contains(QLatin1String("-sr <id>"));
+    const bool pluginsEnabled = Core()->getConfigb("cfg.plugins");
     inputLineEdit->setEnabled(r2aiAvailable);
-    newTabButton->setEnabled(r2aiAvailable);
-    settingsButton->setEnabled(r2aiAvailable);
+    newTabButton->setVisible(r2aiAvailable);
+    settingsButton->setVisible(r2aiAvailable);
+    loadPluginButton->setVisible(!r2aiAvailable && pluginsEnabled);
     toolsCheckBox->setVisible(frontendToolsAvailable);
     updatePromptContext();
-    inputLineEdit->setPlaceholderText(
-        r2aiAvailable ? tr("Ask a question or type / for prompts")
-                      : tr("Install the r2ai plugin to ask AI"));
-    if (!r2aiAvailable) {
+    if (r2aiAvailable) {
+        inputLineEdit->setPlaceholderText(tr("Ask a question or type / for prompts"));
+    } else {
+        inputLineEdit->setPlaceholderText(
+            pluginsEnabled ? tr("Load or install the r2ai plugin")
+                           : tr("Radare2 plugin loading is disabled"));
         hideQueryPromptCompletion();
     }
     updateCurrentControls();
+}
+
+void R2AIWidget::loadPlugin()
+{
+    updateAvailability();
+    if (r2aiAvailable || !Core()->getConfigb("cfg.plugins")) {
+        return;
+    }
+
+    char *dataPath = r_xdg_datadir("plugins");
+    const QString userDirectory = QString::fromUtf8(dataPath);
+    r_mem_free(dataPath);
+    const QString fileName = QStringLiteral("r2ai." R_LIB_EXT);
+    const QStringList directories{
+        Core()->getConfig("dir.plugins"), qEnvironmentVariable(R_LIB_ENV), userDirectory};
+    QString path;
+    for (const QString &directory : directories) {
+        if (!directory.isEmpty()) {
+            const QFileInfo candidate(QDir(directory), fileName);
+            if (candidate.isFile()) {
+                path = candidate.absoluteFilePath();
+                break;
+            }
+        }
+    }
+    if (path.isEmpty()) {
+        path = QFileDialog::getOpenFileName(
+            this, tr("Locate the r2ai Plugin"), userDirectory, tr("r2ai plugin (%1)").arg(fileName));
+        if (path.isEmpty()) {
+            return;
+        }
+    }
+    {
+        auto core = Core()->core();
+        const QByteArray nativePath = QFile::encodeName(path);
+        r_lib_open(core->lib, nativePath.constData());
+    }
+    updateAvailability();
+    if (r2aiAvailable) {
+        inputLineEdit->setFocus();
+    } else {
+        QMessageBox::warning(
+            this,
+            tr("Load r2ai"),
+            tr("Could not load %1. Check the Console for radare2's plugin error.").arg(path));
+    }
 }
 
 QWidget *R2AIWidget::widgetToFocusOnRaise()
@@ -395,12 +450,15 @@ void R2AIWidget::setupUI()
     sendButton = new QPushButton(tr("Send"), container);
     interruptButton = new QPushButton(tr("Stop"), container);
     settingsButton = new QPushButton(tr("Settings…"), container);
+    loadPluginButton = new QPushButton(tr("Load r2ai"), container);
+    loadPluginButton->setToolTip(tr("Install r2ai from the Console with r2pm -ci r2ai."));
     tabWidget->setCornerWidget(settingsButton, Qt::TopLeftCorner);
     hLayout->addWidget(inputLineEdit, 1);
     hLayout->addWidget(contextButton);
     hLayout->addWidget(toolsCheckBox);
     hLayout->addWidget(sendButton);
     hLayout->addWidget(interruptButton);
+    hLayout->addWidget(loadPluginButton);
     layout->addLayout(hLayout);
 
     setWidget(container);
@@ -436,6 +494,7 @@ void R2AIWidget::setupUI()
         this,
         &R2AIWidget::applyQueryPromptCompletion);
     connect(settingsButton, &QPushButton::clicked, this, &R2AIWidget::onSettingsClicked);
+    connect(loadPluginButton, &QPushButton::clicked, this, &R2AIWidget::loadPlugin);
     connect(interruptButton, &QPushButton::clicked, this, &R2AIWidget::onInterruptCurrentClicked);
     connect(newTabButton, &QPushButton::clicked, this, &R2AIWidget::onNewTabClicked);
     connect(tabWidget, &QTabWidget::tabCloseRequested, this, &R2AIWidget::onTabCloseRequested);
@@ -1171,6 +1230,7 @@ void R2AIWidget::updateCurrentControls()
     TaskView *view = currentTaskView();
     const bool canAct = r2aiAvailable && !actionInProgress;
     const bool live = view && view->taskId > 0 && isLiveState(view->state);
+    sendButton->setVisible(r2aiAvailable);
     sendButton->setEnabled(canAct && !inputLineEdit->text().trimmed().isEmpty());
     interruptButton->setVisible(live);
     interruptButton->setEnabled(canAct && live);

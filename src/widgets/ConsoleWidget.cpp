@@ -1,4 +1,5 @@
 #include "ConsoleWidget.h"
+#include "common/FilePaths.h"
 #include "common/Helpers.h"
 #include "common/ShortcutManager.h"
 #include "common/SvgIconEngine.h"
@@ -9,7 +10,9 @@
 #include <QAction>
 #include <QCompleter>
 #include <QDir>
+#include <QFileInfo>
 #include <QMenu>
+#include <QProcess>
 #include <QScrollBar>
 #include <QSettings>
 #include <QShortcut>
@@ -303,7 +306,7 @@ void ConsoleWidget::setLanguage(Language language)
 
 void ConsoleWidget::executeCommand(const QString &input)
 {
-    if (!commandTask.isNull()) {
+    if (!commandTask.isNull() || packageManagerProcess) {
         return;
     }
     if (input == "clear" || input == "cls") {
@@ -311,14 +314,21 @@ void ConsoleWidget::executeCommand(const QString &input)
         this->clear();
         return;
     }
-    ui->r2InputLineEdit->setEnabled(false);
-
     const QString prompt = language == Language::R2
                                ? QStringLiteral("]> ")
                                : QStringLiteral("]%1> ").arg(languageButton->text());
     QString cmd_line = "[" + RAddressString(Core()->getOffset()) + prompt + input;
     addOutput(cmd_line);
 
+    const QString trimmed = input.trimmed();
+    if (language == Language::R2 && trimmed.startsWith(QLatin1String("r2pm"))
+        && (trimmed.size() == 4 || trimmed.at(4).isSpace() || trimmed.at(4) == QLatin1Char('-'))) {
+        historyAdd(input);
+        runPackageManager(trimmed.mid(4));
+        return;
+    }
+
+    ui->r2InputLineEdit->setEnabled(false);
     QString command = input;
     if (language == Language::JavaScript) {
         command = QStringLiteral("js base64:") + QString::fromLatin1(input.toUtf8().toBase64());
@@ -372,6 +382,92 @@ void ConsoleWidget::executeCommand(const QString &input)
         });
 
     Core()->getAsyncTaskManager()->start(commandTask);
+#endif
+}
+
+void ConsoleWidget::runPackageManager(const QString &arguments)
+{
+#if QT_CONFIG(process)
+    const QString executable = Iaito::findRadareTool(QStringLiteral("r2pm"));
+    if (executable.isEmpty()) {
+        addOutput(tr("Could not find r2pm. Install the radare2 command-line tools."));
+        return;
+    }
+
+    QStringList args;
+    int count = 0;
+    char **argv = r_str_argv(arguments.toUtf8().constData(), &count);
+    if (!argv) {
+        addOutput(tr("Could not read the r2pm arguments."));
+        return;
+    }
+    for (int i = 0; i < count; ++i) {
+        args.append(QString::fromUtf8(argv[i]));
+    }
+    r_str_argv_free(argv);
+
+    auto *process = new QProcess(this);
+    packageManagerProcess = process;
+    auto environment = QProcessEnvironment::systemEnvironment();
+    environment.insert(
+        QStringLiteral("PATH"),
+        QFileInfo(executable).absolutePath() + QDir::listSeparator() + environment.value("PATH"));
+    process->setProcessEnvironment(environment);
+    process->setProcessChannelMode(QProcess::MergedChannels);
+    process->setStandardInputFile(QProcess::nullDevice());
+    ui->r2InputLineEdit->setEnabled(false);
+
+    const auto printOutput = [this, process](bool final) {
+        QByteArray output;
+        if (final) {
+            output = process->readAllStandardOutput();
+        } else {
+            while (process->canReadLine()) {
+                output += process->readLine();
+            }
+        }
+        if (output.endsWith('\n')) {
+            output.chop(1);
+        }
+        if (!output.isEmpty()) {
+            addOutput(QString::fromLocal8Bit(output));
+        }
+    };
+    const auto finish = [this, process]() {
+        packageManagerProcess = nullptr;
+        process->deleteLater();
+        ui->r2InputLineEdit->setEnabled(true);
+    };
+    connect(process, &QProcess::readyReadStandardOutput, this, [printOutput]() {
+        printOutput(false);
+    });
+    connect(
+        process,
+        QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+        this,
+        [this, printOutput, finish](int exitCode, QProcess::ExitStatus status) {
+            printOutput(true);
+            if (status != QProcess::NormalExit) {
+                addOutput(tr("r2pm stopped unexpectedly."));
+            } else if (exitCode != 0) {
+                addOutput(tr("r2pm exited with code %1.").arg(exitCode));
+            }
+            finish();
+        });
+    connect(
+        process,
+        &QProcess::errorOccurred,
+        this,
+        [this, process, finish](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart) {
+                addOutput(tr("Could not start r2pm. %1").arg(process->errorString()));
+                finish();
+            }
+        });
+    process->start(executable, args);
+#else
+    Q_UNUSED(arguments);
+    addOutput(tr("This iaito build cannot run r2pm."));
 #endif
 }
 

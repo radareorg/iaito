@@ -39,6 +39,7 @@ protected:
 private slots:
     void onSendClicked();
     void onSettingsClicked();
+    void loadPlugin();
     void pollAsyncTasks();
     void onInterruptCurrentClicked();
     void onNewTabClicked();
@@ -109,6 +110,7 @@ private:
     QPushButton *interruptButton = nullptr;
     QPushButton *newTabButton = nullptr;
     QPushButton *settingsButton = nullptr;
+    QPushButton *loadPluginButton = nullptr;
     QCompleter *queryPromptCompleter = nullptr;
     QStandardItemModel *queryPromptModel = nullptr;
     QTimer *pollTimer = nullptr;

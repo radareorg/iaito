@@ -61,7 +61,12 @@ QString Iaito::importFile(const QString &source, const QString &directory, QStri
 
 QString Iaito::findRadareTool(const QString &name)
 {
-    QStringList directories{QCoreApplication::applicationDirPath(), QStringLiteral(R2_BINDIR)};
+    const QString appDirectory = QCoreApplication::applicationDirPath();
+    QStringList directories{appDirectory};
+#ifdef MACOS_R2_BUNDLED
+    directories.append(QDir(appDirectory).absoluteFilePath(QStringLiteral("../Helpers")));
+#endif
+    directories.append(QStringLiteral(R2_BINDIR));
     const QString prefix = qEnvironmentVariable("R2_PREFIX");
     if (!prefix.isEmpty()) {
         directories.prepend(QDir(prefix).filePath("bin"));
