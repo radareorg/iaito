@@ -1223,7 +1223,7 @@ void MainWindow::initUI()
         m_dockManager->toggleCurrentPanelMaximized();
     });
 
-    for (int index = 0; index < 5; ++index) {
+    for (int index = 0; index < 10; ++index) {
         auto *shortcut = ShortcutMgr()->registerShortcut(
             QStringLiteral("global.selectPanelTab%1").arg(index + 1), this);
         shortcut->setAutoRepeat(false);

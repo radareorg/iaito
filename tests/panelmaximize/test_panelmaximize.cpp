@@ -3,10 +3,12 @@
 #include "core/MainWindow.h"
 #include "widgets/IaitoDockWidget.h"
 
+#include <QAction>
 #include <QApplication>
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QSettings>
+#include <QSignalSpy>
 #include <QTabBar>
 #include <QTemporaryDir>
 #include <QTest>
@@ -344,7 +346,7 @@ private slots:
         MainWindow main;
         hideBuiltinPanels(main);
         QList<IaitoDockWidget *> panels;
-        for (int i = 0; i < 5; ++i) {
+        for (int i = 0; i < 10; ++i) {
             panels.append(addPanel(main, QStringLiteral("tab-%1").arg(i + 1)));
         }
         auto *otherFirst = addPanel(main, "other-first");
@@ -366,7 +368,8 @@ private slots:
         }
 
         for (int i = 0; i < panels.size(); ++i) {
-            QTest::keyClick(QApplication::focusWidget(), Qt::Key(Qt::Key_1 + i), panelModifier);
+            const auto key = Qt::Key(Qt::Key_0 + (i + 1) % 10);
+            QTest::keyClick(QApplication::focusWidget(), key, panelModifier);
             auto *selected = panels.at(i);
             QTRY_VERIFY(!selected->visibleRegion().isEmpty());
             QVERIFY(
@@ -395,6 +398,27 @@ private slots:
         QTest::keyClick(QApplication::focusWidget(), Qt::Key_2, panelModifier);
         QTRY_VERIFY(!otherSelected->visibleRegion().isEmpty());
         QVERIFY(!panels.last()->visibleRegion().isEmpty());
+    }
+
+    void resetZoomShortcut()
+    {
+        MainWindow main;
+        hideBuiltinPanels(main);
+        auto *panel = addPanel(main, "panel");
+        main.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&main));
+        panel->widget()->setFocus();
+        QTRY_COMPARE(QApplication::focusWidget(), panel->widget());
+        auto *resetZoom = main.findChild<QAction *>("actionZoomReset");
+        QVERIFY(resetZoom);
+        QSignalSpy triggered(resetZoom, &QAction::triggered);
+#ifdef Q_OS_MACOS
+        const auto modifiers = Qt::ControlModifier | Qt::AltModifier;
+#else
+        const auto modifiers = Qt::ControlModifier;
+#endif
+        QTest::keyClick(panel->widget(), Qt::Key_0, modifiers);
+        QCOMPARE(triggered.count(), 1);
     }
 
     void numberedShortcutsFollowVisibleTabOrder()

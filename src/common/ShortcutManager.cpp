@@ -68,7 +68,11 @@ const QVector<ShortcutDescriptor> &catalog()
             {"global.zoomReset",
              ShortcutScope::Global,
              QT_TR_NOOP("Reset zoom"),
-             {QKeySequence(QStringLiteral("Ctrl+0"))},
+#ifdef Q_OS_MACOS
+             {QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_0)},
+#else
+             {QKeySequence(Qt::CTRL | Qt::Key_0)},
+#endif
              Unknown});
         t.append(
             {"global.focusConsole",
@@ -154,6 +158,36 @@ const QVector<ShortcutDescriptor> &catalog()
              ShortcutScope::Global,
              QT_TR_NOOP("Select panel tab 5"),
              {QKeySequence(panelModifier | Qt::Key_5)},
+             Unknown});
+        t.append(
+            {"global.selectPanelTab6",
+             ShortcutScope::Global,
+             QT_TR_NOOP("Select panel tab 6"),
+             {QKeySequence(panelModifier | Qt::Key_6)},
+             Unknown});
+        t.append(
+            {"global.selectPanelTab7",
+             ShortcutScope::Global,
+             QT_TR_NOOP("Select panel tab 7"),
+             {QKeySequence(panelModifier | Qt::Key_7)},
+             Unknown});
+        t.append(
+            {"global.selectPanelTab8",
+             ShortcutScope::Global,
+             QT_TR_NOOP("Select panel tab 8"),
+             {QKeySequence(panelModifier | Qt::Key_8)},
+             Unknown});
+        t.append(
+            {"global.selectPanelTab9",
+             ShortcutScope::Global,
+             QT_TR_NOOP("Select panel tab 9"),
+             {QKeySequence(panelModifier | Qt::Key_9)},
+             Unknown});
+        t.append(
+            {"global.selectPanelTab10",
+             ShortcutScope::Global,
+             QT_TR_NOOP("Select panel tab 10"),
+             {QKeySequence(panelModifier | Qt::Key_0)},
              Unknown});
         t.append(
             {"global.focusNextFrame",
