@@ -9,13 +9,19 @@
 #include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QSplitter>
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
+#include <QToolButton>
 #include <QTreeWidget>
 
 static const char *definitions = R"TYPES(
@@ -161,6 +167,98 @@ private slots:
         QByteArray bytes(4, 0);
         QVERIFY(data.copy(bytes.data(), 0x1000, 4));
         QCOMPARE(bytes.toHex(), QByteArray("78563412"));
+    }
+
+    void hexdumpPanelOptions()
+    {
+        HexdumpWidget widget(nullptr);
+        widget.resize(1100, 720);
+        widget.show();
+        auto *splitter = widget.findChild<QSplitter *>("splitter");
+        auto *hex = widget.findChild<HexWidget *>("hexTextView");
+        auto *tabs = widget.findChild<QTabWidget *>("hexSideTab_2");
+        auto *reopen = widget.findChild<QToolButton *>("openSideViewB");
+        auto *button = qobject_cast<QToolButton *>(tabs->cornerWidget());
+        QVERIFY(button && button->isVisible());
+        auto *menu = button->menu();
+        QVERIFY(menu);
+        QCOMPARE(reopen->menu(), menu);
+        QVERIFY(reopen->isHidden());
+        QSignalSpy opened(menu, &QMenu::aboutToShow);
+        connect(menu, &QMenu::aboutToShow, menu, [menu]() {
+            QTimer::singleShot(0, menu, &QMenu::close);
+        });
+        QTest::mouseClick(button, Qt::LeftButton);
+        QCOMPARE(opened.count(), 1);
+        const auto actions = menu->actions();
+        QCOMPARE(actions.size(), 6);
+        auto *tabMenu = actions.last()->menu();
+        QVERIFY(tabMenu);
+        QCOMPARE(tabMenu->actions().size(), tabs->count());
+
+        QCOMPARE(splitter->orientation(), Qt::Vertical);
+        QTRY_VERIFY(tabs->geometry().top() > hex->geometry().bottom());
+        QCOMPARE(hex->width(), splitter->width());
+        auto *valuesScroll = tabs->currentWidget()->findChild<QScrollArea *>();
+        QVERIFY(valuesScroll);
+        splitter->setSizes({splitter->height() - 150, 150, 0});
+        auto *lastValue = widget.findChild<QLineEdit *>("v_double");
+        QVERIFY(lastValue);
+        valuesScroll->ensureWidgetVisible(lastValue);
+        QVERIFY(valuesScroll->verticalScrollBar()->value() > 0);
+
+        actions.at(1)->trigger();
+        QTRY_VERIFY(tabs->geometry().left() > hex->geometry().right());
+        actions.at(0)->trigger();
+        QTRY_VERIFY(tabs->geometry().right() < hex->geometry().left());
+        actions.at(2)->trigger();
+        QCOMPARE(splitter->orientation(), Qt::Vertical);
+        QTRY_VERIFY(tabs->geometry().top() > hex->geometry().bottom());
+        widget.resize(580, 720);
+        QCoreApplication::processEvents();
+        QVERIFY(tabs->isVisible());
+
+        hex->selectRange(0x1000, 0x1003);
+        QVERIFY(QMetaObject::invokeMethod(tabMenu, "aboutToShow"));
+        auto *activeTab = tabs->currentWidget();
+        QVERIFY(activeTab);
+        const auto tabActions = tabMenu->actions();
+        auto *activeAction = tabActions.at(tabs->currentIndex());
+        activeAction->trigger();
+        QCOMPARE(tabs->indexOf(activeTab), -1);
+        QVERIFY(tabs->currentWidget() != activeTab);
+        QCOMPARE(hex->getSelection().startAddress, RVA(0x1000));
+
+        actions.at(0)->trigger();
+        HexdumpWidget restored(nullptr);
+        restored.deserializeViewProperties(widget.serializeViewProprties());
+        auto *restoredSplitter = restored.findChild<QSplitter *>("splitter");
+        auto *restoredTabs = restored.findChild<QTabWidget *>("hexSideTab_2");
+        QCOMPARE(restoredSplitter->orientation(), Qt::Horizontal);
+        QCOMPARE(restoredSplitter->indexOf(restoredTabs), 0);
+        QCOMPARE(restoredTabs->indexOf(restored.findChild<QWidget *>(activeTab->objectName())), -1);
+
+        actions.at(2)->trigger();
+        actions.at(3)->trigger();
+        QVERIFY(tabs->isHidden());
+        QVERIFY(reopen->isVisible());
+        QTest::mouseClick(reopen, Qt::LeftButton);
+        QCOMPARE(opened.count(), 2);
+        reopen->menu()->actions().at(1)->trigger();
+        QCOMPARE(splitter->orientation(), Qt::Horizontal);
+        QTRY_VERIFY(tabs->geometry().left() > hex->geometry().right());
+        QCOMPARE(tabs->indexOf(activeTab), -1);
+
+        for (auto *action : tabActions.mid(1)) {
+            if (action->isChecked()) {
+                action->trigger();
+            }
+        }
+        QCOMPARE(tabs->count(), 1);
+        QVERIFY(!tabActions.first()->isEnabled());
+        activeAction->trigger();
+        QCOMPARE(tabs->indexOf(activeTab), 1);
+        QVERIFY(tabActions.first()->isEnabled());
     }
 
     void nestedFieldsSelectionAndRefresh()

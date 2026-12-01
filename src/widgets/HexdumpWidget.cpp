@@ -8,7 +8,10 @@
 #include "common/TempConfig.h"
 #include "core/MainWindow.h"
 
+#include <algorithm>
 #include <cstring>
+#include <iterator>
+#include <QActionGroup>
 #include <QByteArray>
 #include <QClipboard>
 #include <QCoreApplication>
@@ -22,12 +25,14 @@
 #include <QMenu>
 #include <QPlainTextEdit>
 #include <QRegularExpression>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QSet>
 #include <QShortcut>
 #include <QSignalBlocker>
 #include <QStatusBar>
 #include <QStringList>
+#include <QTabBar>
 #include <QTextDocumentFragment>
 #include <QTextOption>
 #include <QtEndian>
@@ -54,6 +59,17 @@ QColor fieldColor(const QString &path)
     QColor color = QColor::fromHsv(hash % 360, 160, 220);
     color.setAlpha(65);
     return color;
+}
+
+void wrapPanelForm(QWidget *page, QWidget *form)
+{
+    auto *scroll = new QScrollArea(page);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setWidget(form);
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(scroll);
 }
 } // namespace
 
@@ -119,20 +135,14 @@ HexdumpWidget::HexdumpWidget(MainWindow *main)
 
     setMinimumSize(0, 0);
     ui->hexSideTab_2->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Ignored);
-
-    QToolButton *closeButton = new QToolButton;
-    QIcon closeIcon = QIcon(":/img/icons/delete.svg");
-    closeButton->setIcon(closeIcon);
-    closeButton->setAutoRaise(true);
-
-    ui->hexSideTab_2->setCornerWidget(closeButton);
+    initSidePanelMenu();
+    // Keep the form fields accessible when the bottom panel is short.
+    ui->verticalLayoutWidget->setMaximumWidth(ui->verticalLayoutWidget->sizeHint().width());
+    wrapPanelForm(ui->tab, ui->verticalLayoutWidget);
+    auto *hashForm = new QWidget(ui->tabHistogram_2);
+    hashForm->setLayout(ui->tabHistogram_2->layout());
+    wrapPanelForm(ui->tabHistogram_2, hashForm);
     syntaxHighLighter = Config()->createSyntaxHighlighter(ui->hexDisasTextEdit->document());
-
-    ui->openSideViewB->hide(); // hide button at startup since side view is visible
-
-    connect(closeButton, &QToolButton::clicked, this, [this] { showSidePanel(false); });
-
-    connect(ui->openSideViewB, &QToolButton::clicked, this, [this] { showSidePanel(true); });
 
     // Set placeholders for the line-edit components
     QString placeholder = tr("Select bytes to display information");
@@ -183,11 +193,6 @@ HexdumpWidget::HexdumpWidget(MainWindow *main)
     // ui->histogram->setLayout(ui->tabHistogram->layout());
 
     setupFonts();
-
-    ui->openSideViewB->setStyleSheet(QStringLiteral(
-                                         "QToolButton { border: 0px; padding: 0px; margin: 0px; }"
-                                         "QToolButton:hover { border: 1px solid %1; }")
-                                         .arg(palette().color(QPalette::Highlight).name()));
 
     refreshDeferrer = createReplacingRefreshDeferrer<RVA>(false, [this](const RVA *offset) {
         refresh(offset ? *offset : RVA_INVALID);
@@ -269,6 +274,7 @@ HexdumpWidget::HexdumpWidget(MainWindow *main)
             &HexdumpWidget::refreshSelectionInfo);
     }
     selectHexPreview();
+    resizeSidePanel(40);
 
     // apply initial offset
     refresh(seekable->getOffset());
@@ -359,6 +365,49 @@ HexdumpWidget::~HexdumpWidget() {}
 QString HexdumpWidget::getWidgetType()
 {
     return "Hexdump";
+}
+
+QVariantMap HexdumpWidget::serializeViewProprties()
+{
+    auto properties = MemoryDockWidget::serializeViewProprties();
+    auto *tabs = ui->hexSideTab_2;
+    QStringList hiddenTabs;
+    for (const auto &tab : sidePanelTabs) {
+        if (tabs->indexOf(tab.page) < 0) {
+            hiddenTabs.append(tab.page->objectName());
+        }
+    }
+    properties[QStringLiteral("sidePanelPosition")] = static_cast<int>(sidePanelPosition);
+    properties[QStringLiteral("sidePanelVisible")] = !tabs->isHidden();
+    properties[QStringLiteral("hiddenSidePanelTabs")] = hiddenTabs;
+    return properties;
+}
+
+void HexdumpWidget::deserializeViewProperties(const QVariantMap &properties)
+{
+    MemoryDockWidget::deserializeViewProperties(properties);
+    const auto defaultPosition = SidePanelPosition::Bottom;
+    const int position
+        = properties.value(QStringLiteral("sidePanelPosition"), int(defaultPosition)).toInt();
+    const bool validPosition
+        = position >= int(SidePanelPosition::Left) && position <= int(SidePanelPosition::Bottom);
+    sidePanelPosition = validPosition ? static_cast<SidePanelPosition>(position) : defaultPosition;
+
+    const auto hiddenTabs = properties.value(QStringLiteral("hiddenSidePanelTabs")).toStringList();
+    for (const auto &tab : sidePanelTabs) {
+        if (!hiddenTabs.contains(tab.page->objectName())) {
+            setSidePanelTabVisible(tab.page, true);
+        }
+    }
+    for (const auto &tab : sidePanelTabs) {
+        if (hiddenTabs.contains(tab.page->objectName())) {
+            setSidePanelTabVisible(tab.page, false);
+        }
+    }
+
+    setSidePanelPosition(properties.value(QStringLiteral("sidePanelVisible"), true).toBool()
+                             ? sidePanelPosition
+                             : SidePanelPosition::Hidden);
 }
 
 void HexdumpWidget::refresh()
@@ -507,8 +556,7 @@ void HexdumpWidget::initStructures()
     ui->structureSplitter->setStretchFactor(1, 1);
     connect(ui->hexSideTab_2, &QTabWidget::currentChanged, this, [this]() {
         if (ui->hexSideTab_2->currentWidget() == ui->tabStructures && !structurePanelSized) {
-            const int width = ui->splitter->width();
-            ui->splitter->setSizes({width / 2, width / 2});
+            resizeSidePanel(50);
             structurePanelSized = true;
         }
     });
@@ -597,7 +645,8 @@ void HexdumpWidget::initStructures()
         this,
         [this](QMenu *menu, RVA start, RVA) {
             menu->addAction(tr("Inspect structure here"), this, [this, start]() {
-                showSidePanel(true);
+                setSidePanelPosition(sidePanelPosition);
+                setSidePanelTabVisible(ui->tabStructures, true);
                 ui->hexSideTab_2->setCurrentWidget(ui->tabStructures);
                 reloadStructures();
                 RVA base = start;
@@ -1001,13 +1050,126 @@ void HexdumpWidget::clearParseWindow()
 #endif
 }
 
-void HexdumpWidget::showSidePanel(bool show)
+void HexdumpWidget::initSidePanelMenu()
 {
-    ui->hexSideTab_2->setVisible(show);
+    auto *tabs = ui->hexSideTab_2;
+    auto *menu = new QMenu(this);
+    auto *cornerButton = new QToolButton(tabs);
+    tabs->setCornerWidget(cornerButton);
+    ui->openSideViewB->hide();
+    for (auto *button : {cornerButton, ui->openSideViewB}) {
+        button->setText(QStringLiteral("\u2261"));
+        button->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        button->setToolTip(tr("Hexdump panel options"));
+        button->setAccessibleName(tr("Hexdump panel options"));
+        button->setAutoRaise(true);
+        button->setMinimumWidth(24);
+        button->setPopupMode(QToolButton::InstantPopup);
+        button->setStyleSheet(QStringLiteral(
+            "QToolButton { font-size: 15px; }"
+            "QToolButton::menu-indicator { image: none; width: 0px; }"));
+        button->setMenu(menu);
+    }
+    tabs->setMinimumHeight(
+        qMax(tabs->tabBar()->sizeHint().height(), cornerButton->sizeHint().height()));
+
+    auto *positions = new QActionGroup(menu);
+    const auto addPosition = [this, menu, positions](const QString &label, SidePanelPosition pos) {
+        auto *action = menu->addAction(label, this, [this, pos]() { setSidePanelPosition(pos); });
+        action->setCheckable(true);
+        action->setData(static_cast<int>(pos));
+        positions->addAction(action);
+    };
+    addPosition(tr("Show left"), SidePanelPosition::Left);
+    addPosition(tr("Show right"), SidePanelPosition::Right);
+    addPosition(tr("Show bottom"), SidePanelPosition::Bottom);
+    addPosition(tr("Hide"), SidePanelPosition::Hidden);
+    connect(menu, &QMenu::aboutToShow, this, [this, tabs, positions]() {
+        const auto position = tabs->isHidden() ? SidePanelPosition::Hidden : sidePanelPosition;
+        for (auto *action : positions->actions()) {
+            action->setChecked(action->data().toInt() == static_cast<int>(position));
+        }
+    });
+
+    menu->addSeparator();
+    auto *tabMenu = menu->addMenu(tr("Tabs"));
+    const auto updateTabMenu = [this, tabs, tabMenu]() {
+        for (auto *action : tabMenu->actions()) {
+            auto *page = sidePanelTabs.at(action->data().toInt()).page;
+            const bool visible = tabs->indexOf(page) >= 0;
+            action->setChecked(visible);
+            action->setEnabled(!visible || tabs->count() > 1);
+        }
+    };
+    for (int i = 0; i < tabs->count(); ++i) {
+        const SidePanelTab tab{tabs->widget(i), tabs->tabText(i)};
+        sidePanelTabs.append(tab);
+        auto *action = tabMenu->addAction(tab.title);
+        action->setCheckable(true);
+        action->setData(i);
+        auto *page = tab.page;
+        connect(action, &QAction::triggered, this, [this, page, updateTabMenu](bool checked) {
+            setSidePanelTabVisible(page, checked);
+            updateTabMenu();
+        });
+    }
+    connect(tabMenu, &QMenu::aboutToShow, this, updateTabMenu);
+}
+
+void HexdumpWidget::setSidePanelPosition(SidePanelPosition position)
+{
+    auto *splitter = ui->splitter;
+    auto *tabs = ui->hexSideTab_2;
+    const bool show = position != SidePanelPosition::Hidden;
+    const auto orientation
+        = position == SidePanelPosition::Bottom ? Qt::Vertical : Qt::Horizontal;
+    const bool resize = tabs->isHidden() || splitter->orientation() != orientation;
+
+    if (!show) {
+        tabs->hide();
+    }
+    splitter->setOrientation(orientation);
+    splitter->insertWidget(position == SidePanelPosition::Left ? 0 : 1, tabs);
     ui->openSideViewB->setHidden(show);
     if (show) {
+        sidePanelPosition = position;
+        tabs->show();
+        if (resize) {
+            resizeSidePanel(40);
+        }
         refreshSelectionInfo();
     }
+}
+
+void HexdumpWidget::setSidePanelTabVisible(QWidget *page, bool visible)
+{
+    auto *tabs = ui->hexSideTab_2;
+    const int currentIndex = tabs->indexOf(page);
+    if (visible && currentIndex < 0) {
+        int index = 0;
+        for (const auto &tab : sidePanelTabs) {
+            if (tab.page == page) {
+                tabs->insertTab(index, page, tab.title);
+                return;
+            }
+            index += tabs->indexOf(tab.page) >= 0;
+        }
+    } else if (!visible && currentIndex >= 0 && tabs->count() > 1) {
+        tabs->removeTab(currentIndex);
+    }
+}
+
+void HexdumpWidget::resizeSidePanel(int percent)
+{
+    auto *splitter = ui->splitter;
+    const int span = splitter->orientation() == Qt::Horizontal ? splitter->width()
+                                                               : splitter->height();
+    const int space = qMax(0, span - splitter->handleWidth());
+    const int panelSize = space * percent / 100;
+    QList<int> sizes = {0, 0, 0};
+    sizes[splitter->indexOf(ui->hexSideTab_2)] = panelSize;
+    sizes[splitter->indexOf(ui->hexTextView)] = space - panelSize;
+    splitter->setSizes(sizes);
 }
 
 QString HexdumpWidget::getWindowTitle() const
@@ -1035,7 +1197,12 @@ void HexdumpWidget::updateParseWindow(RVA start_address, RVA end_address)
         return Core()->cmdRawAt(c, (addr == (uint64_t) -1) ? start_address : addr).trimmed();
     };
 
-    const int selectedTab = ui->hexSideTab_2->currentIndex();
+    const auto *page = ui->hexSideTab_2->currentWidget();
+    const auto tab = std::find_if(
+        sidePanelTabs.cbegin(), sidePanelTabs.cend(), [page](const SidePanelTab &entry) {
+            return entry.page == page;
+        });
+    const auto selectedTab = std::distance(sidePanelTabs.cbegin(), tab);
     switch (selectedTab) {
     case 0: // disasm
         if (size > 0) {
@@ -1228,12 +1395,6 @@ void HexdumpWidget::on_hexSideTab_2_currentChanged(int /*index*/)
 
 void HexdumpWidget::resizeEvent(QResizeEvent *event)
 {
-    // Heuristics to hide sidebar when it hides the content of the hexdump.
-    // 600px looks just "okay" Only applied when widget width is decreased to
-    // avoid unwanted behavior
-    if (event->oldSize().width() > event->size().width() && event->size().width() < 600) {
-        showSidePanel(false);
-    }
     QDockWidget::resizeEvent(event);
     refresh();
 }
