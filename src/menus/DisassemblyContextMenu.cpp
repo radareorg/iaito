@@ -1003,14 +1003,6 @@ void DisassemblyContextMenu::updateAddressVisibilityAction()
 
 void DisassemblyContextMenu::aboutToShowSlot()
 {
-    const QJsonObject instObject
-        = Core()->cmdj("aoj @ " + QString::number(offset)).array().at(0).toObject();
-    const QString type = instObject["type"].toString();
-    // Radare2 reports the immediate operand of direct jumps and calls as a jump target.
-    const bool hasImmediateTarget = instObject.contains("jump")
-                                    && (type == "jmp" || type == "call");
-    setBaseMenu->menuAction()->setVisible(
-        instObject.contains("val") || instObject.contains("ptr") || hasImmediateTarget);
     setBitsMenu->menuAction()->setVisible(true);
     // Populate "Relative to" submenu with asm.addr.relto options
     relativeToMenu->clear();
@@ -1052,6 +1044,8 @@ void DisassemblyContextMenu::aboutToShowSlot()
     addrBaseMenu->menuAction()->setVisible(true);
 
     // Create structure offset menu if it makes sense
+    const QJsonObject instObject
+        = Core()->cmdj("aoj @ " + QString::number(offset)).array().at(0).toObject();
     QString memBaseReg; // Base register
     QVariant memDisp;   // Displacement
     if (instObject.contains("opex") && instObject["opex"].toObject().contains("operands")) {

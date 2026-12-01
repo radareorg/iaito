@@ -97,7 +97,7 @@ private slots:
         Core()->cmd("f outside_flag 1 @ 0x1020");
     }
 
-    void immediateBaseMenuForAvrBranches()
+    void immediateBaseMenuAlwaysVisible()
     {
         TempConfig config;
         // Save the bit width before changing the architecture, which can reset it.
@@ -139,7 +139,7 @@ private slots:
         for (RVA address : {0x806, 0x808}) { // nop and cpse (implicit skip target)
             menu.setOffset(address);
             QVERIFY(QMetaObject::invokeMethod(&menu, "aboutToShow", Qt::DirectConnection));
-            QVERIFY(!baseMenu->menuAction()->isVisible());
+            QVERIFY(baseMenu->menuAction()->isVisible());
         }
     }
 
