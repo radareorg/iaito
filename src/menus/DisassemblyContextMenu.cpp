@@ -142,6 +142,10 @@ DisassemblyContextMenu::DisassemblyContextMenu(
     setMenuIcon(debugMenu, MenuIcon::Debug, debugColor);
 
     if (mainWindow) {
+        QAction *askAi = addAction(tr("Ask AI About This Address…"));
+        connect(askAi, &QAction::triggered, this, [this]() {
+            this->mainWindow->focusAiPrompt(offset);
+        });
         pluginMenu = mainWindow->getContextMenuExtensions(MainWindow::ContextMenuType::Disassembly);
         pluginActionMenuAction = addMenu(pluginMenu);
     }

@@ -1314,10 +1314,13 @@ void MainWindow::initUI()
     for (auto &plugin : plugins) {
         plugin->setupInterface(this);
     }
-    // r2ai is a user-facing tool, not an analysis plugin command.
     {
-        R2AIWidget *r2aiDock = new R2AIWidget(this);
+        r2aiDock = new R2AIWidget(this);
         addWidget(r2aiDock);
+        auto *askAi = new QAction(tr("Ask AI…"), this);
+        ShortcutMgr()->bindAction("global.askAi", askAi);
+        connect(askAi, &QAction::triggered, this, [this]() { focusAiPrompt(); });
+        ui->menuTools->insertAction(ui->actionStart_Web_Server, askAi);
         ui->menuTools->insertAction(ui->actionStart_Web_Server, r2aiDock->toggleViewAction());
         addDockWidget(Qt::DockWidgetArea::TopDockWidgetArea, r2aiDock);
         m_dockManager->addPluginDock(r2aiDock);
@@ -3128,6 +3131,13 @@ void MainWindow::showMemoryWidget()
         }
     }
     showMemoryWidget(MemoryWidgetType::Disassembly);
+}
+
+void MainWindow::focusAiPrompt(RVA address)
+{
+    if (r2aiDock) {
+        r2aiDock->focusPrompt(address);
+    }
 }
 
 void MainWindow::showMemoryWidget(MemoryWidgetType type)

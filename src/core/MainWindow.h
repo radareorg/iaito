@@ -76,6 +76,7 @@ class XrefsWidget;
 class RefsWidget;
 class CodeInfoWidget;
 class DockManager;
+class R2AIWidget;
 
 namespace Ui {
 class MainWindow;
@@ -159,6 +160,7 @@ public:
     void showMemoryWidget();
     void showMemoryWidget(MemoryWidgetType type);
     void showDataAnalysis(RVA start, RVA end);
+    void focusAiPrompt(RVA address = RVA_INVALID);
     void gotoOffset(const QString &offset);
     bool seekFromMobileSidebar(const QWidget *source, RVA address);
     enum class AddressTypeHint { Function, Data, Unknown };
@@ -317,6 +319,7 @@ private:
     ut64 hexdumpTopOffset;
     ut64 hexdumpBottomOffset;
     QString filename;
+    R2AIWidget *r2aiDock = nullptr;
     std::unique_ptr<Ui::MainWindow> ui;
     Highlighter *highlighter;
     VisualNavbar *visualNavbar = nullptr;

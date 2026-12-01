@@ -77,6 +77,12 @@ const QVector<ShortcutDescriptor> &catalog()
              {QKeySequence(Qt::Key_Period)},
              Unknown});
         t.append(
+            {"global.askAi",
+             ShortcutScope::Global,
+             QT_TR_NOOP("Ask AI"),
+             {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_I)},
+             Unknown});
+        t.append(
             {"global.seekExpression",
              ShortcutScope::Global,
              QT_TR_NOOP("Open goto/seek bar"),

@@ -300,6 +300,7 @@ SOURCES += \
     common/JsonTreeItem.cpp \
     common/JsonModel.cpp \
     dialogs/VersionInfoDialog.cpp \
+    dialogs/R2AiSettingsDialog.cpp \
     widgets/ZignaturesWidget.cpp \
     common/AsyncTask.cpp \
     common/BinaryPatchTask.cpp \
@@ -533,6 +534,7 @@ HEADERS  += \
     common/JsonTreeItem.h \
     common/JsonModel.h \
     dialogs/VersionInfoDialog.h \
+    dialogs/R2AiSettingsDialog.h \
     widgets/ZignaturesWidget.h \
     common/AsyncTask.h \
     common/BinaryPatchTask.h \

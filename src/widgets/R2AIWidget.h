@@ -4,7 +4,10 @@
 #include "IaitoDockWidget.h"
 
 #include <QHash>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QList>
+#include <QSet>
 #include <QString>
 
 class MainWindow;
@@ -19,7 +22,6 @@ class QTabWidget;
 class QTextBrowser;
 class QTimer;
 class QWidget;
-class QJsonObject;
 
 class R2AIWidget : public IaitoDockWidget
 {
@@ -29,25 +31,28 @@ public:
     explicit R2AIWidget(MainWindow *main);
     ~R2AIWidget() override;
 
+    void focusPrompt(RVA address = RVA_INVALID);
+
+protected:
+    QWidget *widgetToFocusOnRaise() override;
+
 private slots:
     void onSendClicked();
     void onSettingsClicked();
     void pollAsyncTasks();
-    void onPollFinished(const QString &result);
     void onInterruptCurrentClicked();
     void onNewTabClicked();
     void onTabCloseRequested(int index);
     void updateCurrentControls();
 
 private:
-    enum class CommandKind { Submit, Approve, Decline, Interrupt };
-
     struct TaskView
     {
         int taskId = 0;
         bool finished = false;
+        bool ownsFrontendTools = false;
+        quint64 pendingToolSequence = 0;
         QString title;
-        QString kind;
         QString state;
         QString lastOutput;
         QString lastError;
@@ -55,6 +60,11 @@ private:
         QString transcript;
         QString pendingTool;
         QString pendingToolArgs;
+        QJsonObject context;
+        QJsonArray instructions;
+        QString toolResult;
+        QString toolError;
+        QString actionError;
         QWidget *page = nullptr;
         QLabel *statusLabel = nullptr;
         QTextBrowser *outputBrowser = nullptr;
@@ -63,27 +73,17 @@ private:
         QPlainTextEdit *approvalDetails = nullptr;
         QPushButton *approveButton = nullptr;
         QPushButton *declineButton = nullptr;
-        QPushButton *approvalInterruptButton = nullptr;
     };
 
     void setupUI();
-    void ensureAsyncConfig();
-    void executeCommand(
-        const QString &command, TaskView *view, CommandKind kind, const QString &prompt = QString());
-    void handleCommandFinished(
-        const QString &result,
-        TaskView *view,
-        CommandKind kind,
-        const QString &prompt,
-        const QString &command);
     void updateAvailability();
-    QString buildPromptCommand(const QString &input) const;
+    void updatePromptContext();
     void reloadQueryPrompts();
     void updateQueryPromptCompletion();
     void applyQueryPromptCompletion(const QString &completion);
     void hideQueryPromptCompletion();
 
-    TaskView *createTaskTab(const QString &title = QString());
+    TaskView *createTaskTab(const QString &title = QString(), bool select = true);
     TaskView *currentTaskView() const;
     void closeTaskTab(TaskView *view);
     void attachTaskId(TaskView *view, int taskId);
@@ -93,13 +93,18 @@ private:
     void appendMarkdown(TaskView *view, const QString &markdown);
     void renderTask(TaskView *view);
     void updateApprovalPanel(TaskView *view);
+    void captureContext(TaskView *view, RVA address);
+    void validateToolCall(TaskView *view);
+    void answerFrontendTool(TaskView *view, const QString &result);
     void approveTask(TaskView *view);
     void declineTask(TaskView *view);
     void interruptTask(TaskView *view);
+    bool runTaskAction(TaskView *view, const QString &command, const QString &expected);
 
     QTabWidget *tabWidget = nullptr;
     QLineEdit *inputLineEdit = nullptr;
-    QCheckBox *autoModeCheckBox = nullptr;
+    QCheckBox *toolsCheckBox = nullptr;
+    QPushButton *contextButton = nullptr;
     QPushButton *sendButton = nullptr;
     QPushButton *interruptButton = nullptr;
     QPushButton *newTabButton = nullptr;
@@ -110,8 +115,11 @@ private:
     QHash<int, TaskView *> taskById;
     QHash<QWidget *, TaskView *> taskByPage;
     QList<TaskView *> taskViews;
+    QSet<int> dismissedTaskIds;
+    RVA promptAddress = RVA_INVALID;
     int nextUntitledTab = 1;
     bool r2aiAvailable = false;
+    bool frontendToolsAvailable = false;
     bool pollInProgress = false;
     bool actionInProgress = false;
     bool queryPromptCompletionActive = false;
