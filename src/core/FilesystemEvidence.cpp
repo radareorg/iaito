@@ -729,7 +729,7 @@ FilesystemEvidence::Mapping FilesystemEvidence::fileMapping(
         auto &extents = *static_cast<Extents *>(user);
         const auto &volume = extents.volume;
         if (extents.progress
-            && !extents.progress(qMin(range->logical, extents.declared), extents.declared)) {
+            && !extents.progress(qMin<quint64>(range->logical, extents.declared), extents.declared)) {
             return false;
         }
         if (range->physical != UT64_MAX
