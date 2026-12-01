@@ -50,11 +50,19 @@ private:
     struct TaskView
     {
         int taskId = 0;
+        int continuationTaskId = 0;
+        bool continuationUsesTools = false;
+        bool external = false;
         bool finished = false;
         bool ownsFrontendTools = false;
         quint64 pendingToolSequence = 0;
         QString title;
         QString state;
+        QString draft;
+        RVA draftAddress = RVA_INVALID;
+        QString currentPrompt;
+        QString assistantOutput;
+        QJsonArray history;
         QString lastOutput;
         QString lastError;
         QString lastPendingToolCall;
@@ -78,6 +86,7 @@ private:
 
     void setupUI();
     void updateAvailability();
+    void updateDraft();
     void updatePromptContext();
     void reloadQueryPrompts();
     void updateQueryPromptCompletion();
@@ -87,6 +96,8 @@ private:
     TaskView *createTaskTab(const QString &title = QString(), bool select = true);
     TaskView *currentTaskView() const;
     void closeTaskTab(TaskView *view);
+    void resetTurn(TaskView *view);
+    void recordTurn(TaskView *view, const QString &reply);
     void attachTaskId(TaskView *view, int taskId);
     void updateTaskFromJson(const QJsonObject &task);
     void updateTaskStatus(TaskView *view, int age = -1, int steps = -1);
@@ -118,10 +129,10 @@ private:
     QHash<QWidget *, TaskView *> taskByPage;
     QList<TaskView *> taskViews;
     QSet<int> dismissedTaskIds;
-    RVA promptAddress = RVA_INVALID;
     int nextUntitledTab = 1;
     bool r2aiAvailable = false;
     bool frontendToolsAvailable = false;
+    bool continuationAvailable = false;
     bool pollInProgress = false;
     bool actionInProgress = false;
     bool queryPromptCompletionActive = false;

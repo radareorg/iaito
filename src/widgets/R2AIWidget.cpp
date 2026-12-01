@@ -30,6 +30,8 @@
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <QSet>
+#include <QShortcut>
+#include <QSignalBlocker>
 #include <QStandardItem>
 #include <QStandardItemModel>
 #include <QStyle>
@@ -304,6 +306,25 @@ QString queryPromptCommand(QString input)
     return input.isEmpty() ? QString() : QStringLiteral("r2ai -q %1").arg(input);
 }
 
+QJsonObject chatMessage(const QString &role, const QString &content)
+{
+    return {{"role", role}, {"content", content}};
+}
+
+QString chatCommand(const QString &command, const QJsonArray &history, bool savedPrompt)
+{
+    if (history.isEmpty()) {
+        return command;
+    }
+    const auto context
+        = QStringLiteral(
+              "This JSON array contains the prior conversation in order. "
+              "Use it as context for the current request. %1")
+              .arg(QString::fromUtf8(QJsonDocument(history).toJson(QJsonDocument::Compact)));
+    return savedPrompt ? command + QLatin1Char(' ') + context
+                       : QStringLiteral("r2ai %1 Current request: %2").arg(context, command.mid(5));
+}
+
 } // namespace
 
 R2AIWidget::R2AIWidget(MainWindow *main)
@@ -315,7 +336,9 @@ R2AIWidget::R2AIWidget(MainWindow *main)
     updateAvailability();
     if (main) {
         connect(main, &MainWindow::uiReady, this, [this]() {
-            promptAddress = RVA_INVALID;
+            for (TaskView *view : std::as_const(taskViews)) {
+                view->draftAddress = RVA_INVALID;
+            }
             updatePromptContext();
         });
     }
@@ -329,8 +352,9 @@ R2AIWidget::~R2AIWidget()
 void R2AIWidget::updateAvailability()
 {
     r2aiAvailable = !Core()->cmd("Lc~^r2ai").trimmed().isEmpty();
-    frontendToolsAvailable = r2aiAvailable
-                             && Core()->cmd("r2ai -s?").contains(QLatin1String("-sr <id>"));
+    const QString help = r2aiAvailable ? Core()->cmd("r2ai -s?") : QString();
+    frontendToolsAvailable = help.contains(QLatin1String("-sr <id>"));
+    continuationAvailable = help.contains(QLatin1String("-sc <id>"));
     const bool pluginsEnabled = Core()->getConfigb("cfg.plugins");
     inputLineEdit->setEnabled(r2aiAvailable);
     newTabButton->setVisible(r2aiAvailable);
@@ -404,8 +428,9 @@ void R2AIWidget::focusPrompt(RVA address)
 {
     updateAvailability();
     if (r2aiAvailable && address != RVA_INVALID) {
-        if (frontendToolsAvailable) {
-            promptAddress = address;
+        TaskView *view = currentTaskView();
+        if (frontendToolsAvailable && view) {
+            view->draftAddress = address;
             toolsCheckBox->setChecked(true);
             updatePromptContext();
         }
@@ -417,8 +442,20 @@ void R2AIWidget::focusPrompt(RVA address)
     raiseMemoryWidget();
 }
 
+void R2AIWidget::updateDraft()
+{
+    const TaskView *view = currentTaskView();
+    const QSignalBlocker blocker(inputLineEdit);
+    inputLineEdit->setText(view ? view->draft : QString());
+    hideQueryPromptCompletion();
+    updatePromptContext();
+    updateCurrentControls();
+}
+
 void R2AIWidget::updatePromptContext()
 {
+    const TaskView *view = currentTaskView();
+    const RVA promptAddress = view ? view->draftAddress : RVA_INVALID;
     contextButton->setVisible(frontendToolsAvailable && promptAddress != RVA_INVALID);
     if (promptAddress != RVA_INVALID) {
         contextButton->setText(tr("%1 ×").arg(RAddressString(promptAddress)));
@@ -433,7 +470,12 @@ void R2AIWidget::setupUI()
     tabWidget = new QTabWidget(container);
     tabWidget->setTabsClosable(true);
     newTabButton = new QPushButton(QStringLiteral("+"), tabWidget);
-    newTabButton->setToolTip(tr("New AI task"));
+    const QKeySequence newConversationKey(Qt::CTRL | Qt::Key_T);
+    auto *newConversation = new QShortcut(newConversationKey, this);
+    newConversation->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(newConversation, &QShortcut::activated, this, &R2AIWidget::onNewTabClicked);
+    newTabButton->setToolTip(
+        tr("New conversation (%1)").arg(newConversationKey.toString(QKeySequence::NativeText)));
     newTabButton->setFlat(true);
     newTabButton->setFixedSize(28, 24);
     tabWidget->setCornerWidget(newTabButton, Qt::TopRightCorner);
@@ -482,9 +524,16 @@ void R2AIWidget::setupUI()
     connect(inputLineEdit, &QLineEdit::textEdited, this, [this]() {
         updateQueryPromptCompletion();
     });
-    connect(inputLineEdit, &QLineEdit::textChanged, this, &R2AIWidget::updateCurrentControls);
+    connect(inputLineEdit, &QLineEdit::textChanged, this, [this](const QString &text) {
+        if (TaskView *view = currentTaskView()) {
+            view->draft = text;
+        }
+        updateCurrentControls();
+    });
     connect(contextButton, &QPushButton::clicked, this, [this]() {
-        promptAddress = RVA_INVALID;
+        if (TaskView *view = currentTaskView()) {
+            view->draftAddress = RVA_INVALID;
+        }
         updatePromptContext();
         inputLineEdit->setFocus();
     });
@@ -498,7 +547,7 @@ void R2AIWidget::setupUI()
     connect(interruptButton, &QPushButton::clicked, this, &R2AIWidget::onInterruptCurrentClicked);
     connect(newTabButton, &QPushButton::clicked, this, &R2AIWidget::onNewTabClicked);
     connect(tabWidget, &QTabWidget::tabCloseRequested, this, &R2AIWidget::onTabCloseRequested);
-    connect(tabWidget, &QTabWidget::currentChanged, this, &R2AIWidget::updateCurrentControls);
+    connect(tabWidget, &QTabWidget::currentChanged, this, &R2AIWidget::updateDraft);
     connect(pollTimer, &QTimer::timeout, this, &R2AIWidget::pollAsyncTasks);
 
     if (QAction *act = toggleViewAction()) {
@@ -581,6 +630,9 @@ R2AIWidget::TaskView *R2AIWidget::currentTaskView() const
 
 void R2AIWidget::onNewTabClicked()
 {
+    if (!r2aiAvailable) {
+        return;
+    }
     createTaskTab(tr("New %1").arg(nextUntitledTab++));
     updateCurrentControls();
     inputLineEdit->setFocus();
@@ -608,6 +660,9 @@ void R2AIWidget::closeTaskTab(TaskView *view)
         dismissedTaskIds.insert(view->taskId);
         taskById.remove(view->taskId);
     }
+    if (view->continuationTaskId > 0) {
+        Core()->cmd(QStringLiteral("r2ai -sk %1").arg(view->continuationTaskId));
+    }
 
     const int index = tabWidget->indexOf(view->page);
     if (index >= 0) {
@@ -620,6 +675,44 @@ void R2AIWidget::closeTaskTab(TaskView *view)
 
     if (tabWidget->count() == 0) {
         createTaskTab(tr("New"));
+    }
+}
+
+void R2AIWidget::resetTurn(TaskView *view)
+{
+    if (view->taskId > 0 && taskById.value(view->taskId) == view) {
+        dismissedTaskIds.insert(view->taskId);
+        taskById.remove(view->taskId);
+    }
+    view->taskId = 0;
+    view->finished = false;
+    view->ownsFrontendTools = false;
+    view->pendingToolSequence = 0;
+    view->lastOutput.clear();
+    view->lastError.clear();
+    view->lastPendingToolCall.clear();
+    view->assistantOutput.clear();
+    view->pendingTool.clear();
+    view->pendingToolArgs.clear();
+    view->toolResult.clear();
+    view->toolError.clear();
+    view->actionError.clear();
+    view->context = {};
+    view->instructions = {};
+}
+
+void R2AIWidget::recordTurn(TaskView *view, const QString &reply)
+{
+    if (view->currentPrompt.isEmpty() || reply.trimmed().isEmpty()) {
+        return;
+    }
+    view->history.append(chatMessage(QStringLiteral("user"), view->currentPrompt));
+    view->history.append(chatMessage(QStringLiteral("assistant"), reply));
+    const int previous
+        = std::exchange(view->continuationTaskId, continuationAvailable ? view->taskId : 0);
+    view->continuationUsesTools = view->ownsFrontendTools;
+    if (previous > 0 && previous != view->taskId) {
+        Core()->cmd(QStringLiteral("r2ai -sk %1").arg(previous));
     }
 }
 
@@ -710,6 +803,10 @@ void R2AIWidget::onSendClicked()
         return;
     }
 
+    TaskView *view = currentTaskView();
+    if (view && !view->external && view->taskId > 0 && !view->finished) {
+        return;
+    }
     const QString input = inputLineEdit->text().trimmed();
     if (input.isEmpty()) {
         return;
@@ -726,26 +823,34 @@ void R2AIWidget::onSendClicked()
         return;
     }
 
-    TaskView *view = currentTaskView();
-    if (!view || view->taskId > 0 || !view->transcript.isEmpty()) {
+    const RVA address = view ? view->draftAddress : RVA_INVALID;
+    if (!view || view->external) {
+        if (view) {
+            view->draft.clear();
+            view->draftAddress = RVA_INVALID;
+        }
         view = createTaskTab();
     }
 
+    resetTurn(view);
+    view->currentPrompt = input;
+    if (view->transcript.isEmpty()) {
+        view->title = input;
+    }
     appendMarkdown(view, QStringLiteral("**User**\n\n%1").arg(quoteMarkdown(input)));
-    view->title = input;
-    updateTaskTabTitle(view);
     const bool useTools = !savedPrompt && frontendToolsAvailable && toolsCheckBox->isChecked();
     if (useTools) {
-        captureContext(view, promptAddress == RVA_INVALID ? Core()->getOffset() : promptAddress);
+        captureContext(view, address == RVA_INVALID ? Core()->getOffset() : address);
     }
     inputLineEdit->clear();
     hideQueryPromptCompletion();
-    promptAddress = RVA_INVALID;
+    view->draftAddress = RVA_INVALID;
     updatePromptContext();
 
     actionInProgress = true;
     view->state = QStringLiteral("submitting");
     updateTaskStatus(view);
+    updateTaskTabTitle(view);
     updateCurrentControls();
     QString result;
     {
@@ -764,7 +869,16 @@ void R2AIWidget::onSendClicked()
             view->state = QStringLiteral("error");
             appendMarkdown(view, tr("r2ai rejected the iaito tool definitions."));
         } else {
-            result = Core()->cmd(literalCommand(command));
+            if (!savedPrompt && continuationAvailable && view->continuationTaskId > 0
+                && view->continuationUsesTools == useTools) {
+                const auto encoded = QString::fromLatin1(input.toUtf8().toBase64());
+                result = Core()->cmd(
+                    QStringLiteral("r2ai -sc %1 %2").arg(view->continuationTaskId).arg(encoded));
+            }
+            if (queuedTaskId(result) == 0) {
+                result = Core()->cmd(
+                    literalCommand(chatCommand(command, view->history, savedPrompt)));
+            }
         }
     }
     actionInProgress = false;
@@ -779,6 +893,7 @@ void R2AIWidget::onSendClicked()
         } else {
             view->state = QStringLiteral("complete");
             appendMarkdown(view, formatR2AiOutput(result));
+            recordTurn(view, stripAnsi(result).trimmed());
         }
     }
     view->finished = taskId == 0;
@@ -850,6 +965,9 @@ void R2AIWidget::pollAsyncTasks()
     }
 
     for (TaskView *view : std::as_const(taskViews)) {
+        if (!seenTasks.contains(view->continuationTaskId)) {
+            view->continuationTaskId = 0;
+        }
         if (view->taskId <= 0 || view->finished || seenTasks.contains(view->taskId)) {
             continue;
         }
@@ -879,6 +997,7 @@ void R2AIWidget::updateTaskFromJson(const QJsonObject &task)
     TaskView *view = taskById.value(taskId, nullptr);
     if (!view) {
         view = createTaskTab(task.value(QStringLiteral("title")).toString(), false);
+        view->external = true;
         attachTaskId(view, taskId);
     }
 
@@ -894,6 +1013,7 @@ void R2AIWidget::updateTaskFromJson(const QJsonObject &task)
         if (!view->lastOutput.isEmpty() && output.startsWith(view->lastOutput)) {
             delta = output.mid(view->lastOutput.size());
         }
+        view->assistantOutput += delta;
         appendMarkdown(view, formatR2AiOutput(delta));
         view->lastOutput = output;
     }
@@ -930,6 +1050,14 @@ void R2AIWidget::updateTaskFromJson(const QJsonObject &task)
     updateApprovalPanel(view);
 
     if (isFinalState(view->state)) {
+        if (!view->finished && view->state == QLatin1String("complete")) {
+            static const QRegularExpression thinking(
+                QStringLiteral("<thinking>[\\s\\S]*?</thinking>"));
+            const QString reply
+                = task.value(QStringLiteral("response"))
+                      .toString(stripAnsi(view->assistantOutput).remove(thinking).trimmed());
+            recordTurn(view, reply);
+        }
         view->finished = true;
         view->context = {};
         view->instructions = {};
@@ -958,7 +1086,7 @@ void R2AIWidget::updateTaskTabTitle(TaskView *view)
         return;
     }
     QString title = view->title;
-    if (view->taskId > 0) {
+    if (view->external && view->taskId > 0) {
         title = QStringLiteral("#%1 %2").arg(view->taskId).arg(title);
     }
     const int index = tabWidget->indexOf(view->page);
@@ -1230,8 +1358,9 @@ void R2AIWidget::updateCurrentControls()
     TaskView *view = currentTaskView();
     const bool canAct = r2aiAvailable && !actionInProgress;
     const bool live = view && view->taskId > 0 && isLiveState(view->state);
+    const bool waitingForReply = view && !view->external && view->taskId > 0 && !view->finished;
     sendButton->setVisible(r2aiAvailable);
-    sendButton->setEnabled(canAct && !inputLineEdit->text().trimmed().isEmpty());
+    sendButton->setEnabled(canAct && !waitingForReply && !inputLineEdit->text().trimmed().isEmpty());
     interruptButton->setVisible(live);
     interruptButton->setEnabled(canAct && live);
     toolsCheckBox->setEnabled(canAct && !inputLineEdit->text().trimmed().startsWith('/'));
