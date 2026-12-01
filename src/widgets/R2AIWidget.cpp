@@ -24,6 +24,7 @@
 #include <QJsonParseError>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -39,6 +40,7 @@
 #include <QTabWidget>
 #include <QTextBrowser>
 #include <QTimer>
+#include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -376,6 +378,8 @@ void R2AIWidget::updateAvailability()
     settingsButton->setVisible(r2aiAvailable);
     loadPluginButton->setVisible(!r2aiAvailable && pluginsEnabled);
     toolsCheckBox->setVisible(frontendToolsAvailable);
+    toolOptionsButton->setVisible(
+        frontendToolsAvailable && !Core()->getConfig("r2ai.async.r2cmd").isNull());
     updatePromptContext();
     if (r2aiAvailable) {
         inputLineEdit->setPlaceholderText(tr("Ask a question or type / for prompts"));
@@ -502,7 +506,22 @@ void R2AIWidget::setupUI()
     toolsCheckBox = new QCheckBox(tr("Tools"), container);
     toolsCheckBox->setChecked(true);
     toolsCheckBox->setToolTip(
-        tr("Allow the model to read session data and request radare2 commands for review."));
+        tr("Allow the model to read session data and request radare2 commands."));
+    toolOptionsButton = new QToolButton(container);
+    toolOptionsButton->setAccessibleName(tr("Tool options"));
+    toolOptionsButton->setToolTip(tr("Tool options"));
+    toolOptionsButton->setAutoRaise(true);
+    toolOptionsButton->setPopupMode(QToolButton::InstantPopup);
+    auto *toolOptions = new QMenu(toolOptionsButton);
+    yoloAction = toolOptions->addAction(tr("YOLO mode"));
+    yoloAction->setCheckable(true);
+    yoloAction->setToolTip(tr("Run radare2 commands without prompting in this conversation."));
+    toolOptions->setToolTipsVisible(true);
+    toolOptionsButton->setMenu(toolOptions);
+    auto *toolsLayout = new QHBoxLayout();
+    toolsLayout->setSpacing(0);
+    toolsLayout->addWidget(toolsCheckBox);
+    toolsLayout->addWidget(toolOptionsButton);
     contextButton = new QPushButton(container);
     contextButton->setToolTip(tr("Remove the pinned address"));
     sendButton = new QPushButton(tr("Send"), container);
@@ -513,7 +532,7 @@ void R2AIWidget::setupUI()
     tabWidget->setCornerWidget(settingsButton, Qt::TopLeftCorner);
     hLayout->addWidget(inputLineEdit, 1);
     hLayout->addWidget(contextButton);
-    hLayout->addWidget(toolsCheckBox);
+    hLayout->addLayout(toolsLayout);
     hLayout->addWidget(sendButton);
     hLayout->addWidget(interruptButton);
     hLayout->addWidget(loadPluginButton);
@@ -547,6 +566,16 @@ void R2AIWidget::setupUI()
         updateCurrentControls();
     });
     connect(toolsCheckBox, &QCheckBox::toggled, this, &R2AIWidget::updatePromptContext);
+    connect(toolsCheckBox, &QCheckBox::toggled, this, &R2AIWidget::updateCurrentControls);
+    connect(yoloAction, &QAction::triggered, this, [this](bool checked) {
+        if (TaskView *view = currentTaskView(); view && !view->external) {
+            view->yolo = checked;
+            updateCurrentControls();
+            if (checked) {
+                pollAsyncTasks();
+            }
+        }
+    });
     connect(contextButton, &QPushButton::clicked, this, [this]() {
         if (TaskView *view = currentTaskView()) {
             view->draftAddress = RVA_INVALID;
@@ -900,7 +929,7 @@ void R2AIWidget::onSendClicked()
             if (commandToolAvailable) {
                 systemPrompt += QStringLiteral(
                     " Use r2cmd to run other radare2 commands needed for the request. "
-                    "Iaito will ask the user to review each r2cmd call before running it.");
+                    "Iaito handles approval for r2cmd calls.");
             }
             config.set("r2ai.system", systemPrompt);
         }
@@ -1091,6 +1120,11 @@ void R2AIWidget::updateTaskFromJson(const QJsonObject &task)
             view->actionError = tr("r2ai did not provide a valid tool sequence.");
             appendMarkdown(view, view->actionError);
         }
+    }
+    if (view->yolo && view->ownsFrontendTools && view->state == QLatin1String("wait-approve")
+        && view->pendingTool == QLatin1String("r2cmd") && view->pendingToolSequence
+        && view->actionError.isEmpty()) {
+        reviewTask(view, true);
     }
     updateApprovalPanel(view);
 
@@ -1359,8 +1393,11 @@ void R2AIWidget::reviewTask(TaskView *view, bool approve)
         config.set("r2ai.auto.verbose", false);
         reviewed = runTaskAction(view, command, accepted);
     }
-    if (reviewed && approve) {
-        Core()->triggerRefreshAll();
+    if (reviewed) {
+        view->state = QStringLiteral("running");
+        if (approve) {
+            Core()->triggerRefreshAll();
+        }
     }
     pollAsyncTasks();
 }
@@ -1419,8 +1456,15 @@ void R2AIWidget::updateCurrentControls()
     sendButton->setEnabled(canAct && !waitingForReply && !inputLineEdit->text().trimmed().isEmpty());
     interruptButton->setVisible(live);
     interruptButton->setEnabled(canAct && live);
-    toolsCheckBox->setEnabled(
-        canAct && !waitingForReply && !inputLineEdit->text().trimmed().startsWith('/'));
+    const bool savedPrompt = inputLineEdit->text().trimmed().startsWith('/');
+    toolsCheckBox->setEnabled(canAct && !waitingForReply && !savedPrompt);
+    const bool toolsEnabled = waitingForReply ? view->ownsFrontendTools
+                                              : toolsCheckBox->isChecked() && !savedPrompt;
+    const bool toolOptionsAvailable = view && !view->external && toolsEnabled;
+    const bool yolo = view && view->yolo;
+    toolOptionsButton->setEnabled(canAct && toolOptionsAvailable);
+    yoloAction->setChecked(yolo);
+    toolsCheckBox->setText(yolo && toolOptionsAvailable ? tr("Tools (YOLO)") : tr("Tools"));
 
     updateApprovalPanel(view);
 }

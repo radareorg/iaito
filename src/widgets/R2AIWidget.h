@@ -11,6 +11,7 @@
 #include <QString>
 
 class MainWindow;
+class QAction;
 class QCheckBox;
 class QCompleter;
 class QLabel;
@@ -21,6 +22,7 @@ class QStandardItemModel;
 class QTabWidget;
 class QTextBrowser;
 class QTimer;
+class QToolButton;
 class QWidget;
 
 class R2AIWidget : public IaitoDockWidget
@@ -55,6 +57,7 @@ private:
         bool external = false;
         bool finished = false;
         bool ownsFrontendTools = false;
+        bool yolo = false;
         quint64 submittedToolSequence = 0;
         quint64 pendingToolSequence = 0;
         QString title;
@@ -116,6 +119,8 @@ private:
     QTabWidget *tabWidget = nullptr;
     QLineEdit *inputLineEdit = nullptr;
     QCheckBox *toolsCheckBox = nullptr;
+    QToolButton *toolOptionsButton = nullptr;
+    QAction *yoloAction = nullptr;
     QPushButton *contextButton = nullptr;
     QPushButton *sendButton = nullptr;
     QPushButton *interruptButton = nullptr;
