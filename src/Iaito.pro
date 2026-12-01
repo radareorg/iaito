@@ -53,7 +53,7 @@ ICON = img/iaito.icns
 # Icon/resources for Windows
 win32: RC_ICONS = img/iaito.ico
 
-QT += widgets svg network
+QT += widgets svg network concurrent
 QT_CONFIG -= no-pkg-config
 
 greaterThan(QT_MAJOR_VERSION, 5): QT += svgwidgets

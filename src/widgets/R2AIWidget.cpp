@@ -1,48 +1,74 @@
 #include "R2AIWidget.h"
+#include "common/Configuration.h"
 #include "common/DeepLink.h"
 #include "common/Markdown.h"
 #include "common/TempConfig.h"
+#include "common/theme/IaitoStyle.h"
+#include "common/theme/TouchScrollController.h"
 #include "core/Iaito.h"
 #include "core/MainWindow.h"
 #include "dialogs/R2AiSettingsDialog.h"
 
 #include <utility>
 #include <QAbstractItemView>
+#include <QAbstractTextDocumentLayout>
 #include <QAction>
-#include <QCheckBox>
+#include <QApplication>
 #include <QCompleter>
+#include <QCursor>
 #include <QDesktopServices>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFrame>
+#include <QFutureWatcher>
 #include <QHBoxLayout>
+#include <QHoverEvent>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLinearGradient>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QResizeEvent>
 #include <QScopedValueRollback>
+#include <QScrollArea>
 #include <QScrollBar>
+#include <QScrollEvent>
 #include <QSet>
+#include <QSharedPointer>
 #include <QShortcut>
 #include <QSignalBlocker>
+#include <QStackedWidget>
 #include <QStandardItem>
 #include <QStandardItemModel>
+#include <QStringView>
 #include <QStyle>
+#include <QTabBar>
 #include <QTabWidget>
+#include <QTextBlock>
 #include <QTextBrowser>
+#include <QTextCursor>
+#include <QTextDocumentFragment>
+#include <QTextLayout>
+#include <QThread>
 #include <QTimer>
 #include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QWheelEvent>
+#include <QtConcurrentRun>
+#include <QtMath>
 
 namespace {
 
@@ -50,6 +76,8 @@ constexpr int ACTIVE_POLL_INTERVAL_MS = 1000;
 constexpr int IDLE_POLL_INTERVAL_MS = 5000;
 constexpr int MAX_TAB_TITLE_LENGTH = 36;
 constexpr int MAX_INSTRUCTIONS = 16;
+constexpr int COMPOSER_MAX_WIDTH = 760;
+constexpr int REVEAL_FRAME_MS = 16;
 const auto CONTEXT_TOOL = QStringLiteral("iaito_context");
 const auto DISASSEMBLY_TOOL = QStringLiteral("iaito_disassembly");
 const auto COMMAND_TOOL = QStringLiteral("iaito_r2cmd");
@@ -163,33 +191,59 @@ QString normalizeThinkingTags(QString text)
     return result.trimmed();
 }
 
-QString formatR2AiOutput(QString text)
+struct TranscriptPart
+{
+    QString text;
+    QString tool;
+    QSharedPointer<QTextDocument> document;
+};
+
+TranscriptPart parseMarkdownPart(const QString &markdown)
+{
+    auto document = QSharedPointer<QTextDocument>::create();
+    Markdown::renderDocument(document.data(), markdown);
+    document->moveToThread(nullptr);
+    return {{}, {}, std::move(document)};
+}
+
+QList<TranscriptPart> parseAssistantOutput(QString text, const QString &finalReply)
 {
     text = normalizeNewlines(stripAnsi(text));
     static const QRegularExpression toolResultPattern(
         QStringLiteral("(^|\\n)Tool result \\(([^\\n\\)]+)\\):\\n"));
 
-    QString result;
-    auto appendBlock = [&result](const QString &block) {
-        const QString trimmed = block.trimmed();
-        if (trimmed.isEmpty()) {
-            return;
+    // A final answer can arrive in the same snapshot as the preceding tool output.
+    const QString reply = normalizeNewlines(stripAnsi(finalReply)).trimmed();
+    bool splitReply = false;
+    if (!reply.isEmpty()) {
+        const QString trimmed = text.trimmed();
+        if (trimmed.endsWith(reply)) {
+            const int leading = text.indexOf(trimmed);
+            const int start = leading + trimmed.size() - reply.size();
+            if (start == 0 || text.at(start - 1) == QLatin1Char('\n')) {
+                splitReply = true;
+                text.truncate(start);
+            }
         }
-        if (!result.trimmed().isEmpty()) {
-            result += QStringLiteral("\n\n");
+    }
+
+    QList<TranscriptPart> result;
+    auto appendText = [&result](const QString &block) {
+        const QString markdown = normalizeThinkingTags(block);
+        if (!markdown.isEmpty()) {
+            result.append(parseMarkdownPart(markdown));
         }
-        result += trimmed;
     };
 
     int pos = 0;
     while (pos < text.size()) {
         const QRegularExpressionMatch match = toolResultPattern.match(text, pos);
         if (!match.hasMatch()) {
-            appendBlock(normalizeThinkingTags(text.mid(pos)));
+            appendText(text.mid(pos));
             break;
         }
 
-        appendBlock(normalizeThinkingTags(text.mid(pos, match.capturedStart() - pos)));
+        appendText(text.mid(pos, match.capturedStart() - pos));
 
         const int bodyStart = match.capturedEnd();
         int bodyEnd = text.size();
@@ -197,19 +251,27 @@ QString formatR2AiOutput(QString text)
         if (nextThinking >= 0) {
             bodyEnd = nextThinking;
         }
-        const QRegularExpressionMatch nextToolMatch = toolResultPattern.match(text, bodyStart);
+        const QRegularExpressionMatch nextToolMatch = toolResultPattern.match(text, bodyStart - 1);
         if (nextToolMatch.hasMatch()) {
             bodyEnd = qMin(bodyEnd, nextToolMatch.capturedStart());
         }
 
-        const QString toolName = match.captured(2).trimmed();
-        const QString body = text.mid(bodyStart, bodyEnd - bodyStart).trimmed();
-        appendBlock(
-            QStringLiteral("**Tool result (%1)**\n\n%2")
-                .arg(toolName.isEmpty() ? QStringLiteral("?") : toolName, fencedMarkdown(body)));
+        QString body = text.mid(bodyStart, qMax(0, bodyEnd - bodyStart));
+        if (body.endsWith(QLatin1Char('\n'))) {
+            body.chop(1);
+        }
+        const QStringView content = QStringView(body).trimmed();
+        if (!content.isEmpty() && content != QLatin1String("<no output>")) {
+            const QString toolName = match.captured(2).trimmed();
+            result.append(
+                {std::move(body), toolName.isEmpty() ? QStringLiteral("?") : toolName, {}});
+        }
         pos = bodyEnd;
     }
-    return result.trimmed();
+    if (splitReply) {
+        appendText(reply);
+    }
+    return result;
 }
 
 QString compactTitle(QString title)
@@ -342,7 +404,747 @@ QString chatCommand(const QString &command, const QJsonArray &history, bool save
                        : QStringLiteral("r2ai %1 Current request: %2").arg(context, command.mid(5));
 }
 
+QColor mixColors(const QColor &from, const QColor &to, qreal weight)
+{
+    const auto mix = [weight](qreal a, qreal b) { return a + (b - a) * weight; };
+    return QColor::fromRgbF(
+        mix(from.redF(), to.redF()), mix(from.greenF(), to.greenF()), mix(from.blueF(), to.blueF()));
+}
+
+class ComposerFrame final : public QWidget
+{
+public:
+    explicit ComposerFrame(QWidget *parent)
+        : QWidget(parent)
+    {
+        connect(qApp, &QApplication::focusChanged, this, [this](QWidget *before, QWidget *after) {
+            if ((before && isAncestorOf(before)) || (after && isAncestorOf(after))) {
+                update();
+            }
+        });
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        const auto colors = palette();
+        const QColor surface = colors.color(QPalette::Base);
+        const QColor text = colors.color(QPalette::Text);
+        const QWidget *focus = QApplication::focusWidget();
+        const bool focused = focus && isAncestorOf(focus);
+        const QColor border = focused ? mixColors(surface, colors.color(QPalette::Highlight), 0.8)
+                                      : mixColors(surface, text, 0.19);
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setBrush(surface);
+        painter.setPen(QPen(border, focused ? 1.5 : 1.0));
+        const QRectF frame = QRectF(rect()).adjusted(1, 1, -1, -1);
+        painter.drawRoundedRect(frame, 19, 19);
+    }
+};
+
 } // namespace
+
+class R2AIWidget::ComposerButton final : public QToolButton
+{
+public:
+    enum class Glyph { Plus, Send, Stop };
+
+    ComposerButton(Glyph glyph, QWidget *parent, bool primary = false)
+        : QToolButton(parent)
+        , glyph(glyph)
+        , primary(primary)
+    {
+        setFocusPolicy(Qt::StrongFocus);
+        setAttribute(Qt::WA_Hover);
+        setFixedSize(36, 36);
+    }
+
+    void setGlyph(Glyph next)
+    {
+        if (glyph != next) {
+            glyph = next;
+            update();
+        }
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        const auto colors = palette();
+        const QColor surface = colors.color(QPalette::Base);
+        const QColor text = colors.color(QPalette::Text);
+        const QColor accent = colors.color(QPalette::Highlight);
+        QColor fill = primary && isEnabled() ? accent
+                                             : mixColors(surface, text, primary ? 0.08 : 0.0);
+        if (isEnabled() && (underMouse() || isDown())) {
+            fill = mixColors(fill, text, isDown() ? 0.18 : 0.11);
+        }
+        const QColor ink = primary && isEnabled() ? colors.color(QPalette::HighlightedText)
+                           : isEnabled()          ? text
+                                                  : mixColors(surface, text, 0.40);
+
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setBrush(fill);
+        painter.setPen(Qt::NoPen);
+        const QRectF shape = QRectF(rect()).adjusted(2, 2, -2, -2);
+        painter.drawRoundedRect(shape, 12, 12);
+        if (hasFocus()) {
+            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(accent, 1));
+            painter.drawRoundedRect(shape.adjusted(-1, -1, 1, 1), 13, 13);
+        }
+        painter.translate(shape.center());
+        if (glyph == Glyph::Stop) {
+            painter.setBrush(ink);
+            painter.setPen(Qt::NoPen);
+            painter.drawRoundedRect(QRectF(-5, -5, 10, 10), 1.5, 1.5);
+            return;
+        }
+        painter.setPen(QPen(ink, 1.8, Qt::SolidLine, Qt::RoundCap));
+        painter.drawLine(QPointF(0, -6), QPointF(0, 6));
+        if (glyph == Glyph::Plus) {
+            painter.drawLine(QPointF(-6, 0), QPointF(6, 0));
+        } else {
+            painter.drawLine(QPointF(-4.5, -1.5), QPointF(0, -6));
+            painter.drawLine(QPointF(0, -6), QPointF(4.5, -1.5));
+        }
+    }
+
+private:
+    Glyph glyph;
+    const bool primary;
+};
+
+namespace {
+
+class ChatText final : public QTextBrowser
+{
+public:
+    ChatText(QScrollArea *timeline, QWidget *parent)
+        : QTextBrowser(parent)
+        , timeline(timeline)
+    {
+        Markdown::configureBrowser(this);
+        setObjectName(QStringLiteral("aiChatText"));
+        setFrameShape(QFrame::NoFrame);
+        setOpenLinks(false);
+        setOpenExternalLinks(false);
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        viewport()->setAutoFillBackground(false);
+        document()->setDocumentMargin(0);
+        document()->setUndoRedoEnabled(false);
+        document()->setDefaultFont(font());
+        TouchScrollController::enableTextZoom(this);
+        auto *textLayout = document()->documentLayout();
+        connect(
+            textLayout,
+            &QAbstractTextDocumentLayout::documentSizeChanged,
+            this,
+            [this](const QSizeF &size) { setFixedHeight(qCeil(size.height())); });
+        setFixedHeight(qCeil(textLayout->documentSize().height()));
+        revealTimer.setTimerType(Qt::PreciseTimer);
+        revealTimer.setInterval(REVEAL_FRAME_MS);
+        connect(&revealTimer, &QTimer::timeout, this, &ChatText::paintReveal);
+    }
+
+    void setReply(const QSharedPointer<QTextDocument> &source)
+    {
+        source->moveToThread(QThread::currentThread());
+        const QTextDocumentFragment fragment(source.data());
+        auto firstBlockFormat = source->firstBlock().blockFormat();
+        firstBlockFormat.clearProperty(QTextFormat::ObjectIndex);
+        source->moveToThread(nullptr);
+        QTextCursor cursor(document());
+        cursor.beginEditBlock();
+        cursor.insertFragment(fragment);
+        // Qt merges the fragment's first paragraph into the insertion block.
+        cursor.movePosition(QTextCursor::Start);
+        cursor.mergeBlockFormat(firstBlockFormat);
+        cursor.endEditBlock();
+    }
+
+    void startReveal()
+    {
+        if (!isVisible() || document()->isEmpty()) {
+            return;
+        }
+        revealStart = cursorForPosition(visibleRect().topLeft()).position();
+        revealEnd = document()->characterCount() - 1;
+        revealClock.start();
+        paintReveal();
+        revealTimer.start();
+    }
+
+protected:
+    void wheelEvent(QWheelEvent *event) override { event->ignore(); }
+
+    bool viewportEvent(QEvent *event) override
+    {
+        // The text fits this widget. Route kinetic scrolling to the conversation.
+        if (event->type() == QEvent::ScrollPrepare) {
+            auto *prepare = static_cast<QScrollPrepareEvent *>(event);
+            auto *scroll = timeline->verticalScrollBar();
+            prepare->setViewportSize(timeline->viewport()->size());
+            prepare->setContentPosRange(
+                QRectF(0, scroll->minimum(), 0, scroll->maximum() - scroll->minimum()));
+            prepare->setContentPos(QPointF(0, scroll->value()));
+            event->accept();
+            return true;
+        }
+        if (event->type() == QEvent::Scroll) {
+            auto *scroll = static_cast<QScrollEvent *>(event);
+            timeline->verticalScrollBar()->setValue(qRound(scroll->contentPos().y()));
+            event->accept();
+            return true;
+        }
+        return QTextBrowser::viewportEvent(event);
+    }
+
+    void changeEvent(QEvent *event) override
+    {
+        QTextBrowser::changeEvent(event);
+        if (event->type() == QEvent::FontChange) {
+            document()->setDefaultFont(font());
+        }
+    }
+
+private:
+    QRect visibleRect() const
+    {
+        auto *visibleArea = timeline->viewport();
+        const QPoint origin = viewport()->mapFromGlobal(visibleArea->mapToGlobal(QPoint()));
+        return viewport()->rect().intersected(QRect(origin, visibleArea->size()));
+    }
+
+    void paintReveal()
+    {
+        const int length = revealEnd - revealStart;
+        const int duration = 560 + 2 * qMin(length, 270);
+        const qint64 elapsed = revealClock.elapsed();
+        const QRect shown = visibleRect();
+        if (elapsed >= duration || !isVisible() || shown.isEmpty()) {
+            revealTimer.stop();
+            setExtraSelections({});
+            return;
+        }
+
+        // Paint only the visible part of the current wave. Extra selections never
+        // change the document layout or the persistent Markdown formatting.
+        const int visibleStart = qMax(revealStart, cursorForPosition(shown.topLeft()).position());
+        const int visibleEnd = qMin(revealEnd, cursorForPosition(shown.bottomRight()).position());
+        QList<ExtraSelection> selections;
+        const auto addSelection =
+            [this, visibleStart, visibleEnd, &selections](int from, int to, const QBrush &brush) {
+                from = qMax(from, visibleStart);
+                to = qMin(to, visibleEnd);
+                if (from < to) {
+                    ExtraSelection band;
+                    band.cursor = QTextCursor(document());
+                    band.cursor.setPosition(from);
+                    band.cursor.setPosition(to, QTextCursor::KeepAnchor);
+                    band.format.setForeground(brush);
+                    selections.append(band);
+                }
+            };
+        const int width = qBound(32, length / 2, 108);
+        const int edge = revealStart + int((length + width) * elapsed / duration);
+        const QColor text = palette().color(QPalette::Text);
+        const bool dark = palette().color(QPalette::Base).lightnessF() < 0.5;
+        const QColor violet = dark ? QColor(195, 154, 255) : QColor(113, 63, 209);
+        const QColor blue = dark ? QColor(114, 204, 255) : QColor(31, 123, 221);
+        const auto waveColor = [&](qreal fraction) {
+            fraction = qBound<qreal>(0.0, fraction, 1.0);
+            QColor color = fraction < 0.55 ? mixColors(text, violet, fraction / 0.55)
+                                           : mixColors(violet, blue, (fraction - 0.55) / 0.45);
+            const qreal fade = qMax<qreal>(0.0, (fraction - 0.35) / 0.65);
+            color.setAlphaF(1.0 - fade * fade * (3.0 - 2.0 * fade));
+            return color;
+        };
+        const int tail = edge - width;
+        const int waveStart = qMax(tail, visibleStart);
+        const int waveEnd = qMin(edge, visibleEnd);
+        int hiddenStart = edge;
+        for (QTextBlock block = document()->findBlock(waveStart);
+             block.isValid() && block.position() < waveEnd;
+             block = block.next()) {
+            const auto *layout = block.layout();
+            if (!layout) {
+                continue;
+            }
+            const int blockStart = block.position();
+            const auto firstLine = layout->lineForTextPosition(qMax(0, waveStart - blockStart));
+            const int first = firstLine.isValid() ? firstLine.lineNumber() : 0;
+            for (int i = first; i < layout->lineCount(); ++i) {
+                const auto line = layout->lineAt(i);
+                const int start = qMax(blockStart + line.textStart(), visibleStart);
+                const int end = qMin(blockStart + line.textStart() + line.textLength(), visibleEnd);
+                if (start >= waveEnd) {
+                    break;
+                }
+                if (end <= qMax(start, waveStart)) {
+                    continue;
+                }
+                const auto xAt = [&](int position) {
+                    return layout->position().x() + line.cursorToX(position - blockStart);
+                };
+                const qreal left = xAt(start);
+                const qreal right = xAt(end);
+                if (qFuzzyCompare(left, right)) {
+                    continue;
+                }
+                // One brush colors the whole line without cutting through glyph runs.
+                QLinearGradient gradient(left, 0, right, 0);
+                gradient.setColorAt(0, waveColor(qreal(start - tail) / width));
+                gradient.setColorAt(1, waveColor(qreal(end - tail) / width));
+                for (qreal stop : {0.0, 0.35, 0.55, 0.76, 1.0}) {
+                    const int position = tail + qRound(stop * width);
+                    if (position > start && position < end) {
+                        const qreal x = (xAt(position) - left) / (right - left);
+                        gradient.setColorAt(qBound<qreal>(0.0, x, 1.0), waveColor(stop));
+                    }
+                }
+                addSelection(start, end, gradient);
+                hiddenStart = qMax(hiddenStart, end);
+            }
+        }
+        addSelection(hiddenStart, visibleEnd, Qt::transparent);
+        setExtraSelections(selections);
+    }
+
+    QScrollArea *const timeline;
+    QTimer revealTimer;
+    QElapsedTimer revealClock;
+    int revealStart = 0;
+    int revealEnd = 0;
+};
+
+class UserBubble final : public QWidget
+{
+public:
+    UserBubble(const QString &text, QScrollArea *timeline, QWidget *parent)
+        : QWidget(parent)
+        , text(text)
+    {
+        setObjectName(QStringLiteral("aiUserBubble"));
+        setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+        setMinimumWidth(56);
+        auto *layout = new QVBoxLayout(this);
+        layout->setContentsMargins(14, 9, 20, 10);
+        auto *message = new ChatText(timeline, this);
+        message->setAccessibleName(R2AIWidget::tr("User message"));
+        message->setPlainText(text);
+        layout->addWidget(message);
+    }
+
+    QSize sizeHint() const override
+    {
+        auto hint = QWidget::sizeHint();
+        hint.setWidth(qBound(56, fontMetrics().horizontalAdvance(text) + 35, maximumWidth()));
+        return hint;
+    }
+
+protected:
+    void changeEvent(QEvent *event) override
+    {
+        QWidget::changeEvent(event);
+        if (event->type() == QEvent::FontChange) {
+            updateGeometry();
+        }
+    }
+
+    void paintEvent(QPaintEvent *) override
+    {
+        const qreal right = width() - 7;
+        const qreal bottom = height() - 1;
+        const qreal radius = qMin<qreal>(14, bottom / 2);
+        QPainterPath shape;
+        shape.moveTo(radius, 0);
+        shape.lineTo(right - radius, 0);
+        shape.quadTo(right, 0, right, radius);
+        shape.lineTo(right, bottom - radius);
+        shape.quadTo(right, bottom - 4, width() - 1, bottom - 2);
+        shape.quadTo(right - 5, bottom + 1, right - 13, bottom - 3);
+        shape.quadTo(right - 17, bottom, right - 22, bottom);
+        shape.lineTo(radius, bottom);
+        shape.quadTo(0, bottom, 0, bottom - radius);
+        shape.lineTo(0, radius);
+        shape.quadTo(0, 0, radius, 0);
+        shape.closeSubpath();
+        const auto colors = palette();
+        const QColor surface = colors.color(QPalette::Base);
+        const QColor accent = colors.color(QPalette::Highlight);
+        QLinearGradient fill(0, 0, width(), height());
+        fill.setColorAt(0, mixColors(surface, accent, 0.24));
+        fill.setColorAt(1, mixColors(surface, accent, 0.48));
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.fillPath(shape, fill);
+    }
+
+private:
+    const QString text;
+};
+
+class ToolResultToggle final : public QToolButton
+{
+public:
+    explicit ToolResultToggle(QWidget *parent)
+        : QToolButton(parent)
+    {
+        setCheckable(true);
+        setFocusPolicy(Qt::StrongFocus);
+        setAttribute(Qt::WA_Hover);
+        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    }
+
+    QSize sizeHint() const override
+    {
+        const QFontMetrics metrics(font());
+        return QSize(
+            qMin(400, metrics.horizontalAdvance(text()) + leftInset + rightInset),
+            metrics.height() + 10);
+    }
+
+    QSize minimumSizeHint() const override
+    {
+        return QSize(leftInset + rightInset, fontMetrics().height() + 10);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const bool expanded = isChecked();
+        const bool highlighted = underMouse() || hasFocus() || isDown();
+        const auto colors = palette();
+        const QColor hint = colors.color(QPalette::PlaceholderText);
+        const int shade = qGray(mixColors(colors.color(QPalette::Base), hint, hint.alphaF()).rgb());
+        const QColor grey(shade, shade, shade);
+        const QColor consoleInk(230, 233, 241);
+        if (expanded && highlighted) {
+            painter.setBrush(QColor(38, 42, 50));
+            painter.setPen(Qt::NoPen);
+            painter.drawRoundedRect(rect(), 6, 6);
+        }
+
+        painter.save();
+        painter.translate(12, height() / 2.0);
+        if (expanded) {
+            painter.rotate(90);
+        }
+        const QColor chevronInk = expanded      ? consoleInk
+                                  : highlighted ? colors.color(QPalette::Text)
+                                                : grey;
+        painter.setPen(QPen(chevronInk, 1.5, Qt::SolidLine, Qt::RoundCap));
+        const QPointF chevron[]{QPointF(-2, -3), QPointF(1, 0), QPointF(-2, 3)};
+        painter.drawPolyline(chevron, 3);
+        painter.restore();
+
+        const QRect label = rect().adjusted(leftInset, 0, -rightInset, 0);
+        if (expanded) {
+            painter.setPen(consoleInk);
+        } else {
+            const int fadeWidth
+                = qMax(100, qMin(label.width(), fontMetrics().horizontalAdvance(text())));
+            QLinearGradient fade(label.left(), 0, label.left() + fadeWidth, 0);
+            fade.setColorAt(0, grey);
+            fade.setColorAt(0.42, grey);
+            fade.setColorAt(1, QColor(shade, shade, shade, 0));
+            painter.setPen(QPen(QBrush(fade), 1));
+        }
+        painter.drawText(label, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, text());
+    }
+
+private:
+    static constexpr int leftInset = 24;
+    static constexpr int rightInset = 8;
+};
+
+class ToolResultCard final : public QWidget
+{
+public:
+    ToolResultCard(const QString &tool, QString text, QWidget *parent)
+        : QWidget(parent)
+        , text(std::move(text))
+        , tool(tool)
+        , preview(summarizeOutput(this->text))
+    {
+        setObjectName(QStringLiteral("aiToolResult"));
+        setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+        setStyleSheet(QStringLiteral(
+            "QPlainTextEdit { background: #111317; color: #dce5d8; border: none;"
+            " selection-background-color: #375294; selection-color: white; }"
+            "QScrollBar { background: #111317; }"
+            "QScrollBar:vertical { width: 9px; }"
+            "QScrollBar:horizontal { height: 9px; }"
+            "QScrollBar::handle { background: #424854; border-radius: 4px; }"
+            "QScrollBar::handle:vertical { min-height: 18px; }"
+            "QScrollBar::handle:horizontal { min-width: 18px; }"
+            "QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }"
+            "QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }"));
+        layout = new QVBoxLayout(this);
+        layout->setContentsMargins(5, 3, 5, 3);
+        layout->setSpacing(1);
+        toggle = new ToolResultToggle(this);
+        toggle->setObjectName(QStringLiteral("aiToolResultToggle"));
+        updateToggle(false);
+        layout->addWidget(toggle, 0, Qt::AlignLeft);
+        connect(toggle, &QToolButton::toggled, this, &ToolResultCard::setExpanded);
+    }
+
+    QSize sizeHint() const override
+    {
+        auto hint = QWidget::sizeHint();
+        if (toggle->isChecked()) {
+            hint.setWidth(640);
+        }
+        return hint;
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        if (toggle->isChecked()) {
+            QPainter painter(this);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setBrush(QColor(17, 19, 23));
+            painter.setPen(QColor(48, 52, 60));
+            painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 10, 10);
+        }
+    }
+
+private:
+    static QString summarizeOutput(const QString &text)
+    {
+        qsizetype start = 0;
+        while (start < text.size() && text.at(start).isSpace()) {
+            ++start;
+        }
+        return text.mid(start, 256).simplified();
+    }
+
+    void updateToggle(bool expanded)
+    {
+        const QString action = expanded ? R2AIWidget::tr("Hide output from %1")
+                                        : R2AIWidget::tr("Show output from %1");
+        toggle->setText(expanded ? tool : preview);
+        toggle->setAccessibleName(action.arg(tool));
+        toggle->setAccessibleDescription(expanded ? QString() : preview);
+        toggle->setToolTip(toggle->accessibleName());
+    }
+
+    void setExpanded(bool expanded)
+    {
+        updateToggle(expanded);
+        if (expanded && !output) {
+            output = new QPlainTextEdit(this);
+            output->setObjectName(QStringLiteral("aiToolResultText"));
+            output->setFrameShape(QFrame::NoFrame);
+            output->setReadOnly(true);
+            output->setLineWrapMode(QPlainTextEdit::NoWrap);
+            output->setPlainText(text);
+            output->setAccessibleName(R2AIWidget::tr("Tool output · %1").arg(tool));
+            layout->addWidget(output);
+            const auto updateFont = [this]() {
+                output->setFont(Config()->getFont());
+                const int lines = qBound(1, output->blockCount(), 11);
+                output->setFixedHeight(lines * output->fontMetrics().lineSpacing() + 16);
+            };
+            connect(Config(), &Configuration::fontsUpdated, output, updateFont);
+            updateFont();
+            TouchScrollController::enableTextZoom(output);
+        }
+        if (output) {
+            output->setVisible(expanded);
+        }
+        updateGeometry();
+        update();
+    }
+
+    const QString text;
+    const QString tool;
+    const QString preview;
+    QVBoxLayout *layout = nullptr;
+    ToolResultToggle *toggle = nullptr;
+    QPlainTextEdit *output = nullptr;
+};
+
+} // namespace
+
+class R2AIWidget::Transcript final : public QScrollArea
+{
+public:
+    Transcript(MainWindow *main, QWidget *parent)
+        : QScrollArea(parent)
+        , main(main)
+    {
+        setObjectName(QStringLiteral("aiTranscript"));
+        setFrameShape(QFrame::NoFrame);
+        setWidgetResizable(true);
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        content = new QWidget;
+        content->setBackgroundRole(QPalette::Base);
+        content->setAutoFillBackground(true);
+        entries = new QVBoxLayout(content);
+        entries->setContentsMargins(14, 12, 14, 16);
+        entries->setSpacing(12);
+        entries->setAlignment(Qt::AlignTop);
+        setWidget(content);
+        TouchScrollController::enableTextZoom(this);
+        connect(Config(), &Configuration::fontsUpdated, this, &Transcript::updateFont);
+        connect(Config(), &Configuration::interfaceFontChanged, this, &Transcript::updateFont);
+        updateFont();
+        connect(&parser, &QFutureWatcherBase::finished, this, &Transcript::insertParts);
+    }
+
+    void appendUser(const QString &text) { enqueue({Role::User, text, {}}); }
+
+    void appendMarkdown(const QString &text) { enqueue({Role::Notice, text, {}}); }
+
+    void appendAssistant(const QString &text, const QString &finalReply)
+    {
+        enqueue({Role::Assistant, text, finalReply});
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QScrollArea::resizeEvent(event);
+        for (auto *bubble : std::as_const(bubbles)) {
+            bubble->setMaximumWidth(bubbleWidth());
+        }
+    }
+
+    void showEvent(QShowEvent *event) override
+    {
+        QScrollArea::showEvent(event);
+        if (followWhenShown) {
+            followWhenShown = false;
+            scrollToBottom();
+        }
+    }
+
+private:
+    enum class Role { User, Assistant, Notice };
+
+    struct Message
+    {
+        Role role;
+        QString text;
+        QString finalReply;
+    };
+
+    int bubbleWidth() const { return qBound(56, viewport()->width() * 3 / 4, 600); }
+
+    void updateFont()
+    {
+        QFont scaled = Config()->getInterfaceFont();
+        const qreal factor = Config()->getZoomFactor();
+        if (scaled.pixelSize() > 0) {
+            scaled.setPixelSize(qMax(1, qRound(scaled.pixelSize() * factor)));
+        } else {
+            scaled.setPointSizeF(qMax<qreal>(1.0, scaled.pointSizeF() * factor));
+        }
+        setFont(scaled);
+    }
+
+    void enqueue(Message message)
+    {
+        messages.enqueue(std::move(message));
+        if (messages.size() == 1) {
+            showNextMessage();
+        }
+    }
+
+    void showNextMessage()
+    {
+        while (!messages.isEmpty() && messages.head().role == Role::User) {
+            auto *bubble = new UserBubble(messages.dequeue().text, this, content);
+            bubble->setMaximumWidth(bubbleWidth());
+            bubbles.append(bubble);
+            addEntry(bubble, Qt::AlignRight | Qt::AlignAbsolute);
+        }
+        if (!messages.isEmpty()) {
+            parser.setFuture(QtConcurrent::run([message = messages.head()]() {
+                if (message.role == Role::Assistant) {
+                    return parseAssistantOutput(message.text, message.finalReply);
+                }
+                return QList<TranscriptPart>{parseMarkdownPart(message.text)};
+            }));
+        }
+    }
+
+    void insertParts()
+    {
+        const bool assistant = messages.dequeue().role == Role::Assistant;
+        for (const auto &part : parser.result()) {
+            if (!part.tool.isEmpty()) {
+                auto *card = new ToolResultCard(part.tool, part.text, content);
+                addEntry(card, Qt::AlignLeft | Qt::AlignAbsolute);
+                continue;
+            }
+            auto *reply = new ChatText(this, content);
+            reply->setAccessibleName(assistant ? tr("Assistant reply") : tr("Conversation notice"));
+            reply->setReply(part.document);
+            // Handle deep links in the current iaito session.
+            connect(reply, &QTextBrowser::anchorClicked, this, [this](const QUrl &url) {
+                if (url.scheme().compare(QStringLiteral("iaito"), Qt::CaseInsensitive) == 0) {
+                    DeepLink::handle(main, url.toString());
+                } else {
+                    QDesktopServices::openUrl(url);
+                }
+            });
+            addEntry(reply);
+            if (assistant) {
+                QTimer::singleShot(0, reply, &ChatText::startReveal);
+            }
+        }
+        showNextMessage();
+    }
+
+    void addEntry(QWidget *entry, Qt::Alignment alignment = {})
+    {
+        auto *scroll = verticalScrollBar();
+        const bool follow = followWhenShown || followingBottom
+                            || scroll->value() >= scroll->maximum() - 4;
+        entries->addWidget(entry, 0, alignment);
+        entry->show();
+        if (follow) {
+            scrollToBottom();
+        }
+    }
+
+    void scrollToBottom()
+    {
+        if (!isVisible()) {
+            followWhenShown = true;
+            return;
+        }
+        if (!followingBottom) {
+            followingBottom = true;
+            QTimer::singleShot(0, this, [this]() {
+                entries->activate();
+                auto *scroll = verticalScrollBar();
+                scroll->setValue(scroll->maximum());
+                followingBottom = false;
+            });
+        }
+    }
+
+    MainWindow *const main;
+    QWidget *content = nullptr;
+    QVBoxLayout *entries = nullptr;
+    QList<UserBubble *> bubbles;
+    QQueue<Message> messages;
+    QFutureWatcher<QList<TranscriptPart>> parser;
+    bool followingBottom = false;
+    bool followWhenShown = false;
+};
 
 R2AIWidget::R2AIWidget(MainWindow *main)
     : IaitoDockWidget(main)
@@ -372,18 +1174,17 @@ void R2AIWidget::updateAvailability()
     const QString help = r2aiAvailable ? Core()->cmd("r2ai -s?") : QString();
     frontendToolsAvailable = help.contains(QLatin1String("-sr <id>"));
     continuationAvailable = help.contains(QLatin1String("-sc <id>"));
+    yoloAvailable = frontendToolsAvailable && !Core()->getConfig("r2ai.async.r2cmd").isNull();
     const bool pluginsEnabled = Core()->getConfigb("cfg.plugins");
     inputLineEdit->setEnabled(r2aiAvailable);
-    newTabButton->setVisible(r2aiAvailable);
-    settingsButton->setVisible(r2aiAvailable);
-    loadPluginButton->setVisible(!r2aiAvailable && pluginsEnabled);
-    toolsCheckBox->setVisible(frontendToolsAvailable);
-    toolOptionsButton->setVisible(
-        frontendToolsAvailable && !Core()->getConfig("r2ai.async.r2cmd").isNull());
+    optionsButton->setEnabled(r2aiAvailable || pluginsEnabled);
+    tabWidget->setTabEnabled(tabWidget->indexOf(newConversationPage), r2aiAvailable);
+    settingsAction->setVisible(r2aiAvailable);
+    loadPluginAction->setVisible(!r2aiAvailable && pluginsEnabled);
+    toolsAction->setVisible(frontendToolsAvailable);
+    yoloAction->setVisible(yoloAvailable);
     updatePromptContext();
-    if (r2aiAvailable) {
-        inputLineEdit->setPlaceholderText(tr("Ask a question or type / for prompts"));
-    } else {
+    if (!r2aiAvailable) {
         inputLineEdit->setPlaceholderText(
             pluginsEnabled ? tr("Load or install the r2ai plugin")
                            : tr("Radare2 plugin loading is disabled"));
@@ -443,6 +1244,52 @@ QWidget *R2AIWidget::widgetToFocusOnRaise()
     return inputLineEdit;
 }
 
+bool R2AIWidget::hasConversationFocus() const
+{
+    const auto *focus = QApplication::focusWidget();
+    return focus && (focus == this || isAncestorOf(focus));
+}
+
+void R2AIWidget::closeCurrentConversation()
+{
+    closeTaskTab(currentTaskView());
+    inputLineEdit->setFocus();
+}
+
+void R2AIWidget::selectConversation(int index)
+{
+    if (taskByPage.contains(tabWidget->widget(index))) {
+        tabWidget->setCurrentIndex(index);
+        inputLineEdit->setFocus();
+    }
+}
+
+bool R2AIWidget::eventFilter(QObject *watched, QEvent *event)
+{
+    if (tabWidget && watched == tabWidget->tabBar()) {
+        switch (event->type()) {
+        case QEvent::HoverEnter:
+        case QEvent::HoverMove: {
+            const auto *hover = static_cast<QHoverEvent *>(event);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+            const QPoint position = hover->position().toPoint();
+#else
+            const QPoint position = hover->pos();
+#endif
+            updateTabCloseButtons(tabWidget->tabBar()->tabAt(position));
+            break;
+        }
+        case QEvent::Leave:
+            updateTabCloseButtons(-1);
+            break;
+        default:
+            break;
+        }
+        return false;
+    }
+    return IaitoDockWidget::eventFilter(watched, event);
+}
+
 void R2AIWidget::focusPrompt(RVA address)
 {
     updateAvailability();
@@ -475,7 +1322,7 @@ void R2AIWidget::updatePromptContext()
     const TaskView *view = currentTaskView();
     const RVA promptAddress = view ? view->draftAddress : RVA_INVALID;
     contextButton->setVisible(
-        frontendToolsAvailable && toolsCheckBox->isChecked() && promptAddress != RVA_INVALID);
+        frontendToolsAvailable && toolsAction->isChecked() && promptAddress != RVA_INVALID);
     if (promptAddress != RVA_INVALID) {
         contextButton->setText(tr("%1 ×").arg(RAddressString(promptAddress)));
     }
@@ -484,59 +1331,97 @@ void R2AIWidget::updatePromptContext()
 void R2AIWidget::setupUI()
 {
     QWidget *container = new QWidget(this);
-    QVBoxLayout *layout = new QVBoxLayout(container);
+    auto *layout = new QVBoxLayout(container);
+    layout->setContentsMargins(10, 8, 10, 12);
+    layout->setSpacing(10);
 
     tabWidget = new QTabWidget(container);
-    tabWidget->setTabsClosable(true);
-    newTabButton = new QPushButton(QStringLiteral("+"), tabWidget);
+    tabWidget->setDocumentMode(true);
+    auto *tabBar = tabWidget->tabBar();
+    IaitoStyle::stylePanelTabs(tabBar);
+    tabBar->setExpanding(false);
+    tabBar->setSelectionBehaviorOnRemove(QTabBar::SelectLeftTab);
+    tabBar->setAttribute(Qt::WA_Hover);
+    tabBar->installEventFilter(this);
+    newConversationPage = new QWidget(tabWidget);
+    const int newTabIndex = tabWidget->addTab(newConversationPage, QStringLiteral("+"));
+    tabBar->setAccessibleTabName(newTabIndex, tr("New conversation"));
     const QKeySequence newConversationKey(Qt::CTRL | Qt::Key_T);
+    tabWidget->setTabToolTip(
+        newTabIndex,
+        tr("New conversation (%1)").arg(newConversationKey.toString(QKeySequence::NativeText)));
     auto *newConversation = new QShortcut(newConversationKey, this);
     newConversation->setContext(Qt::WidgetWithChildrenShortcut);
     connect(newConversation, &QShortcut::activated, this, &R2AIWidget::onNewTabClicked);
-    newTabButton->setToolTip(
-        tr("New conversation (%1)").arg(newConversationKey.toString(QKeySequence::NativeText)));
-    newTabButton->setFlat(true);
-    newTabButton->setFixedSize(28, 24);
-    tabWidget->setCornerWidget(newTabButton, Qt::TopRightCorner);
     layout->addWidget(tabWidget, 1);
 
-    QHBoxLayout *hLayout = new QHBoxLayout();
-    inputLineEdit = new QLineEdit(container);
+    auto *composerArea = new QWidget(container);
+    composerArea->setMaximumWidth(COMPOSER_MAX_WIDTH);
+    auto *composerLayout = new QVBoxLayout(composerArea);
+    composerLayout->setContentsMargins(0, 0, 0, 0);
+    composerLayout->setSpacing(4);
+    queueLabel = new QLabel(composerArea);
+    queueLabel->setTextFormat(Qt::PlainText);
+    queueLabel->setAlignment(Qt::AlignCenter);
+    queueLabel->hide();
+    composerLayout->addWidget(queueLabel);
+
+    auto *composer = new ComposerFrame(composerArea);
+    composer->setObjectName(QStringLiteral("aiComposer"));
+    auto *composerRow = new QHBoxLayout(composer);
+    composerRow->setContentsMargins(6, 5, 6, 5);
+    composerRow->setSpacing(4);
+    inputLineEdit = new QLineEdit(composer);
     inputLineEdit->setAccessibleName(tr("AI prompt"));
-    toolsCheckBox = new QCheckBox(tr("Tools"), container);
-    toolsCheckBox->setChecked(true);
-    toolsCheckBox->setToolTip(
+    inputLineEdit->setFrame(false);
+    inputLineEdit->setAttribute(Qt::WA_MacShowFocusRect, false);
+    inputLineEdit->setStyleSheet(
+        QStringLiteral("QLineEdit { background: transparent; border: 0; }"));
+    inputLineEdit->setTextMargins(3, 0, 3, 0);
+    optionsButton = new ComposerButton(ComposerButton::Glyph::Plus, composer);
+    optionsButton->setObjectName(QStringLiteral("aiOptions"));
+    optionsButton->setAccessibleName(tr("Chat options"));
+    optionsButton->setToolTip(tr("Chat options"));
+    optionsButton->setPopupMode(QToolButton::InstantPopup);
+    auto *options = new QMenu(optionsButton);
+    options->setToolTipsVisible(true);
+    options->setSeparatorsCollapsible(true);
+    settingsAction = options->addAction(tr("Settings…"));
+    loadPluginAction = options->addAction(tr("Load r2ai"));
+    loadPluginAction->setToolTip(tr("Install r2ai from the Console with r2pm -ci r2ai."));
+    options->addSeparator();
+    toolsAction = options->addAction(tr("Tools"));
+    toolsAction->setCheckable(true);
+    toolsAction->setChecked(true);
+    toolsAction->setToolTip(
         tr("Allow the model to read session data and request radare2 commands."));
-    toolOptionsButton = new QToolButton(container);
-    toolOptionsButton->setAccessibleName(tr("Tool options"));
-    toolOptionsButton->setToolTip(tr("Tool options"));
-    toolOptionsButton->setAutoRaise(true);
-    toolOptionsButton->setPopupMode(QToolButton::InstantPopup);
-    auto *toolOptions = new QMenu(toolOptionsButton);
-    yoloAction = toolOptions->addAction(tr("YOLO mode"));
+    yoloAction = options->addAction(tr("YOLO mode"));
     yoloAction->setCheckable(true);
     yoloAction->setToolTip(tr("Run radare2 commands without prompting in this conversation."));
-    toolOptions->setToolTipsVisible(true);
-    toolOptionsButton->setMenu(toolOptions);
-    auto *toolsLayout = new QHBoxLayout();
-    toolsLayout->setSpacing(0);
-    toolsLayout->addWidget(toolsCheckBox);
-    toolsLayout->addWidget(toolOptionsButton);
-    contextButton = new QPushButton(container);
+    options->addSeparator();
+    clearQueueAction = options->addAction(tr("Clear queued follow-ups"));
+    optionsButton->setMenu(options);
+    contextButton = new QPushButton(composer);
     contextButton->setToolTip(tr("Remove the pinned address"));
-    sendButton = new QPushButton(tr("Send"), container);
-    interruptButton = new QPushButton(tr("Stop"), container);
-    settingsButton = new QPushButton(tr("Settings…"), container);
-    loadPluginButton = new QPushButton(tr("Load r2ai"), container);
-    loadPluginButton->setToolTip(tr("Install r2ai from the Console with r2pm -ci r2ai."));
-    tabWidget->setCornerWidget(settingsButton, Qt::TopLeftCorner);
-    hLayout->addWidget(inputLineEdit, 1);
-    hLayout->addWidget(contextButton);
-    hLayout->addLayout(toolsLayout);
-    hLayout->addWidget(sendButton);
-    hLayout->addWidget(interruptButton);
-    hLayout->addWidget(loadPluginButton);
-    layout->addLayout(hLayout);
+    contextButton->setStyleSheet(QStringLiteral(
+        "QPushButton { border: 0; border-radius: 9px; background: palette(alternate-base);"
+        " padding: 4px 8px; }"
+        "QPushButton:hover, QPushButton:focus { background: palette(midlight); }"));
+    followUpButton = new ComposerButton(ComposerButton::Glyph::Send, composer);
+    followUpButton->setObjectName(QStringLiteral("aiFollowUp"));
+    sendButton = new ComposerButton(ComposerButton::Glyph::Send, composer, true);
+    sendButton->setObjectName(QStringLiteral("aiSubmit"));
+    composerRow->addWidget(optionsButton);
+    composerRow->addWidget(inputLineEdit, 1);
+    composerRow->addWidget(contextButton);
+    composerRow->addWidget(followUpButton);
+    composerRow->addWidget(sendButton);
+    composerLayout->addWidget(composer);
+    auto *centered = new QHBoxLayout();
+    centered->addStretch();
+    centered->addWidget(composerArea, 1);
+    centered->addStretch();
+    layout->addLayout(centered);
 
     setWidget(container);
 
@@ -554,7 +1439,15 @@ void R2AIWidget::setupUI()
     pollTimer = new QTimer(this);
     pollTimer->setInterval(ACTIVE_POLL_INTERVAL_MS);
 
-    connect(sendButton, &QPushButton::clicked, this, &R2AIWidget::onSendClicked);
+    connect(sendButton, &QToolButton::clicked, this, [this]() {
+        TaskView *view = currentTaskView();
+        if (view && view->taskId > 0 && isLiveState(view->state)) {
+            interruptTask(view);
+        } else {
+            onSendClicked();
+        }
+    });
+    connect(followUpButton, &QToolButton::clicked, this, &R2AIWidget::onSendClicked);
     connect(inputLineEdit, &QLineEdit::returnPressed, this, &R2AIWidget::onSendClicked);
     connect(inputLineEdit, &QLineEdit::textEdited, this, [this]() {
         updateQueryPromptCompletion();
@@ -565,8 +1458,8 @@ void R2AIWidget::setupUI()
         }
         updateCurrentControls();
     });
-    connect(toolsCheckBox, &QCheckBox::toggled, this, &R2AIWidget::updatePromptContext);
-    connect(toolsCheckBox, &QCheckBox::toggled, this, &R2AIWidget::updateCurrentControls);
+    connect(toolsAction, &QAction::toggled, this, &R2AIWidget::updatePromptContext);
+    connect(toolsAction, &QAction::toggled, this, &R2AIWidget::updateCurrentControls);
     connect(yoloAction, &QAction::triggered, this, [this](bool checked) {
         if (TaskView *view = currentTaskView(); view && !view->external) {
             view->yolo = checked;
@@ -574,6 +1467,12 @@ void R2AIWidget::setupUI()
             if (checked) {
                 pollAsyncTasks();
             }
+        }
+    });
+    connect(clearQueueAction, &QAction::triggered, this, [this]() {
+        if (TaskView *view = currentTaskView()) {
+            view->queuedPrompts.clear();
+            updateCurrentControls();
         }
     });
     connect(contextButton, &QPushButton::clicked, this, [this]() {
@@ -588,12 +1487,25 @@ void R2AIWidget::setupUI()
         QOverload<const QString &>::of(&QCompleter::activated),
         this,
         &R2AIWidget::applyQueryPromptCompletion);
-    connect(settingsButton, &QPushButton::clicked, this, &R2AIWidget::onSettingsClicked);
-    connect(loadPluginButton, &QPushButton::clicked, this, &R2AIWidget::loadPlugin);
-    connect(interruptButton, &QPushButton::clicked, this, &R2AIWidget::onInterruptCurrentClicked);
-    connect(newTabButton, &QPushButton::clicked, this, &R2AIWidget::onNewTabClicked);
-    connect(tabWidget, &QTabWidget::tabCloseRequested, this, &R2AIWidget::onTabCloseRequested);
-    connect(tabWidget, &QTabWidget::currentChanged, this, &R2AIWidget::updateDraft);
+    connect(settingsAction, &QAction::triggered, this, &R2AIWidget::onSettingsClicked);
+    connect(loadPluginAction, &QAction::triggered, this, &R2AIWidget::loadPlugin);
+    connect(tabWidget, &QTabWidget::currentChanged, this, [this](int index) {
+        if (tabWidget->widget(index) == newConversationPage) {
+            onNewTabClicked();
+        } else {
+            updateDraft();
+            updateTabCloseButtons(
+                tabWidget->tabBar()->tabAt(tabWidget->tabBar()->mapFromGlobal(QCursor::pos())));
+        }
+    });
+    connect(Config(), &Configuration::interfaceThemeChanged, this, [this, tabBar]() {
+        const int iconSize = IaitoStyle::panelButtonSize().width();
+        for (TaskView *view : std::as_const(taskViews)) {
+            view->tabSlot->setFixedSize(iconSize, iconSize);
+            updateTaskTabTitle(view);
+        }
+        updateTabCloseButtons(tabBar->tabAt(tabBar->mapFromGlobal(QCursor::pos())));
+    });
     connect(pollTimer, &QTimer::timeout, this, &R2AIWidget::pollAsyncTasks);
 
     if (QAction *act = toggleViewAction()) {
@@ -610,7 +1522,8 @@ R2AIWidget::TaskView *R2AIWidget::createTaskTab(const QString &title, bool selec
     view->state = QStringLiteral("idle");
 
     view->page = new QWidget(tabWidget);
-    QVBoxLayout *layout = new QVBoxLayout(view->page);
+    auto *layout = new QVBoxLayout(view->page);
+    layout->setContentsMargins(0, 8, 0, 0);
 
     view->statusLabel = new QLabel(view->page);
     view->statusLabel->setTextFormat(Qt::PlainText);
@@ -640,25 +1553,29 @@ R2AIWidget::TaskView *R2AIWidget::createTaskTab(const QString &title, bool selec
     view->approvalPanel->hide();
     layout->addWidget(view->approvalPanel);
 
-    view->outputBrowser = new QTextBrowser(view->page);
-    Markdown::configureBrowser(view->outputBrowser);
-    // Handle clicks ourselves so iaito:// deep links navigate in this session
-    // instead of being handed to the OS handler (which would spawn a new instance).
-    view->outputBrowser->setOpenLinks(false);
-    view->outputBrowser->setOpenExternalLinks(false);
-    connect(view->outputBrowser, &QTextBrowser::anchorClicked, this, [this](const QUrl &url) {
-        if (url.scheme().compare(QStringLiteral("iaito"), Qt::CaseInsensitive) == 0) {
-            DeepLink::handle(mainWindow, url.toString());
-        } else {
-            QDesktopServices::openUrl(url);
-        }
-    });
-    layout->addWidget(view->outputBrowser, 1);
+    view->transcript = new Transcript(mainWindow, view->page);
+    layout->addWidget(view->transcript, 1);
+
+    auto *tabBar = tabWidget->tabBar();
+    view->tabSlot = new QStackedWidget(tabBar);
+    const int iconSize = IaitoStyle::panelButtonSize().width();
+    view->tabSlot->setFixedSize(iconSize, iconSize);
+    view->tabIcon = new QLabel(view->tabSlot);
+    view->tabIcon->setAlignment(Qt::AlignCenter);
+    view->tabIcon->setAttribute(Qt::WA_TransparentForMouseEvents);
+    view->tabClose = IaitoStyle::createPanelTabCloseButton(view->tabSlot);
+    view->tabClose->setToolTip(tr("Close conversation"));
+    view->tabClose->setAccessibleName(tr("Close conversation"));
+    view->tabSlot->addWidget(view->tabIcon);
+    view->tabSlot->addWidget(view->tabClose);
+    connect(view->tabClose, &QToolButton::clicked, this, [this, view]() { closeTaskTab(view); });
 
     taskViews.append(view);
     taskByPage.insert(view->page, view);
 
-    const int index = tabWidget->addTab(view->page, compactTitle(view->title));
+    const int index = tabWidget->insertTab(
+        tabWidget->indexOf(newConversationPage), view->page, compactTitle(view->title));
+    tabBar->setTabButton(index, QTabBar::LeftSide, view->tabSlot);
     if (select) {
         tabWidget->setCurrentIndex(index);
     }
@@ -688,12 +1605,6 @@ void R2AIWidget::onNewTabClicked()
     inputLineEdit->setFocus();
 }
 
-void R2AIWidget::onTabCloseRequested(int index)
-{
-    QWidget *page = tabWidget->widget(index);
-    closeTaskTab(taskByPage.value(page, nullptr));
-}
-
 void R2AIWidget::closeTaskTab(TaskView *view)
 {
     if (!view || actionInProgress) {
@@ -714,18 +1625,19 @@ void R2AIWidget::closeTaskTab(TaskView *view)
         Core()->cmd(QStringLiteral("r2ai -sk %1").arg(view->continuationTaskId));
     }
 
+    if (taskViews.size() == 1) {
+        createTaskTab(tr("New"));
+    }
     const int index = tabWidget->indexOf(view->page);
     if (index >= 0) {
+        tabWidget->tabBar()->setTabButton(index, QTabBar::LeftSide, nullptr);
         tabWidget->removeTab(index);
     }
     taskByPage.remove(view->page);
     taskViews.removeOne(view);
+    view->tabSlot->deleteLater();
     view->page->deleteLater();
     delete view;
-
-    if (tabWidget->count() == 0) {
-        createTaskTab(tr("New"));
-    }
 }
 
 void R2AIWidget::resetTurn(TaskView *view)
@@ -854,49 +1766,78 @@ void R2AIWidget::onSendClicked()
         return;
     }
 
-    TaskView *view = currentTaskView();
-    if (view && !view->external && view->taskId > 0 && !view->finished) {
-        return;
-    }
     const QString input = inputLineEdit->text().trimmed();
     if (input.isEmpty()) {
         return;
     }
+    if (input == QLatin1String("/")) {
+        updateQueryPromptCompletion();
+        return;
+    }
 
+    TaskView *view = currentTaskView();
+    const bool useTools = !input.startsWith(QLatin1Char('/')) && frontendToolsAvailable
+                          && toolsAction->isChecked();
+    const RVA pinnedAddress = view ? view->draftAddress : RVA_INVALID;
+    const Prompt prompt{
+        input,
+        useTools && pinnedAddress == RVA_INVALID ? Core()->getOffset() : pinnedAddress,
+        useTools};
+    if (view) {
+        view->draftAddress = RVA_INVALID;
+    }
+    inputLineEdit->clear();
+    hideQueryPromptCompletion();
+    updatePromptContext();
+    inputLineEdit->setFocus();
+
+    if (!view || view->external) {
+        view = createTaskTab();
+    }
+
+    if ((view->taskId > 0 && !view->finished) || !view->queuedPrompts.isEmpty()) {
+        view->queuedPrompts.enqueue(prompt);
+        updateCurrentControls();
+        scheduleQueuedPrompt(view);
+        return;
+    }
+    submitPrompt(view, prompt);
+}
+
+void R2AIWidget::scheduleQueuedPrompt(TaskView *view)
+{
+    if (!view->finished || view->queuedPrompts.isEmpty()) {
+        return;
+    }
+    QTimer::singleShot(0, view->page, [this, page = view->page]() {
+        TaskView *view = taskByPage.value(page, nullptr);
+        if (view && view->finished && !view->queuedPrompts.isEmpty() && r2aiAvailable
+            && !actionInProgress) {
+            submitPrompt(view, view->queuedPrompts.dequeue());
+        }
+    });
+}
+
+void R2AIWidget::submitPrompt(TaskView *view, const Prompt &prompt)
+{
+    const QString &input = prompt.text;
     const bool savedPrompt = input.startsWith(QLatin1Char('/'));
     const bool looksLikeOption = input.startsWith(QLatin1Char('-'))
                                  || input.startsWith(QLatin1Char('?'));
     const QString question = looksLikeOption ? tr("Question: %1").arg(input) : input;
     const QString command = savedPrompt ? queryPromptCommand(input)
                                         : QStringLiteral("r2ai %1").arg(question);
-    if (command.isEmpty()) {
-        updateQueryPromptCompletion();
-        return;
-    }
-
-    const RVA address = view ? view->draftAddress : RVA_INVALID;
-    if (!view || view->external) {
-        if (view) {
-            view->draft.clear();
-            view->draftAddress = RVA_INVALID;
-        }
-        view = createTaskTab();
-    }
-
     resetTurn(view);
     view->currentPrompt = input;
-    if (view->transcript.isEmpty()) {
+    if (!view->hasTranscript) {
         view->title = input;
     }
-    appendMarkdown(view, QStringLiteral("**User**\n\n%1").arg(quoteMarkdown(input)));
-    const bool useTools = !savedPrompt && frontendToolsAvailable && toolsCheckBox->isChecked();
+    view->hasTranscript = true;
+    view->transcript->appendUser(input);
+    const bool useTools = prompt.useTools && frontendToolsAvailable;
     if (useTools) {
-        captureContext(view, address == RVA_INVALID ? Core()->getOffset() : address);
+        captureContext(view, prompt.address);
     }
-    inputLineEdit->clear();
-    hideQueryPromptCompletion();
-    view->draftAddress = RVA_INVALID;
-    updatePromptContext();
 
     actionInProgress = true;
     view->state = QStringLiteral("submitting");
@@ -960,7 +1901,7 @@ void R2AIWidget::onSendClicked()
             appendMarkdown(view, tr("r2ai returned no response."));
         } else {
             view->state = QStringLiteral("complete");
-            appendMarkdown(view, formatR2AiOutput(result));
+            appendAssistant(view, result);
             recordTurn(view, stripAnsi(result).trimmed());
         }
     }
@@ -970,6 +1911,8 @@ void R2AIWidget::onSendClicked()
     updateCurrentControls();
     if (taskId > 0) {
         pollAsyncTasks();
+    } else {
+        scheduleQueuedPrompt(view);
     }
 }
 
@@ -1035,6 +1978,9 @@ void R2AIWidget::pollAsyncTasks()
         if (!seenTasks.contains(view->continuationTaskId)) {
             view->continuationTaskId = 0;
         }
+        if (view->finished) {
+            scheduleQueuedPrompt(view);
+        }
         if (view->taskId <= 0 || view->finished || seenTasks.contains(view->taskId)) {
             continue;
         }
@@ -1046,6 +1992,7 @@ void R2AIWidget::pollAsyncTasks()
             view->approvalPanel->hide();
             updateTaskStatus(view);
             updateTaskTabTitle(view);
+            scheduleQueuedPrompt(view);
         }
     }
 
@@ -1073,10 +2020,11 @@ void R2AIWidget::updateTaskFromJson(const QJsonObject &task)
 
     view->state = task.value(QStringLiteral("state")).toString();
     const QString title = task.value(QStringLiteral("title")).toString();
-    if (!title.isEmpty() && view->transcript.isEmpty()) {
+    if (!title.isEmpty() && !view->hasTranscript) {
         view->title = title;
     }
 
+    const QString response = task.value(QStringLiteral("response")).toString().trimmed();
     const QString output = task.value(QStringLiteral("output")).toString();
     if (!output.isEmpty() && output != view->lastOutput) {
         QString delta = output;
@@ -1084,7 +2032,7 @@ void R2AIWidget::updateTaskFromJson(const QJsonObject &task)
             delta = output.mid(view->lastOutput.size());
         }
         view->assistantOutput += delta;
-        appendMarkdown(view, formatR2AiOutput(delta));
+        appendAssistant(view, delta, response);
         view->lastOutput = output;
     }
 
@@ -1133,7 +2081,6 @@ void R2AIWidget::updateTaskFromJson(const QJsonObject &task)
             static const QRegularExpression thinking(
                 QStringLiteral("<thinking>[\\s\\S]*?</thinking>"));
             const QString captured = stripAnsi(view->assistantOutput).remove(thinking).trimmed();
-            const QString response = task.value(QStringLiteral("response")).toString().trimmed();
             const QString reply = response.isEmpty() ? captured : response;
             if (reply.isEmpty() && !view->external) {
                 view->state = QStringLiteral("error");
@@ -1148,7 +2095,7 @@ void R2AIWidget::updateTaskFromJson(const QJsonObject &task)
                 appendMarkdown(view, tr("The model returned an unhandled tool request."));
             } else {
                 if (!response.isEmpty() && !captured.endsWith(response)) {
-                    appendMarkdown(view, formatR2AiOutput(response));
+                    appendAssistant(view, response, response);
                 }
                 recordTurn(view, reply);
             }
@@ -1192,33 +2139,40 @@ void R2AIWidget::updateTaskTabTitle(TaskView *view)
         const bool waiting = (!view->ownsFrontendTools
                               && view->state == QLatin1String("wait-frontend"))
                              || view->state == QLatin1String("wait-approve");
-        tabWidget->setTabIcon(
-            index, waiting ? style()->standardIcon(QStyle::SP_MessageBoxQuestion) : QIcon());
+        if (waiting) {
+            const auto icon = style()->standardIcon(QStyle::SP_MessageBoxQuestion);
+            view->tabIcon->setPixmap(icon.pixmap(view->tabSlot->size()));
+        } else {
+            view->tabIcon->clear();
+        }
+    }
+}
+
+void R2AIWidget::updateTabCloseButtons(int hoveredIndex)
+{
+    const auto *style = IaitoStyle::instance();
+    const bool touch = (mainWindow && mainWindow->isMobileUI()) || (style && style->theme().touch);
+    const QWidget *hovered = touch ? tabWidget->currentWidget() : tabWidget->widget(hoveredIndex);
+    for (TaskView *view : std::as_const(taskViews)) {
+        view->tabSlot->setCurrentWidget(
+            view->page == hovered ? static_cast<QWidget *>(view->tabClose) : view->tabIcon);
     }
 }
 
 void R2AIWidget::appendMarkdown(TaskView *view, const QString &markdown)
 {
-    if (!view) {
-        return;
+    if (!markdown.isEmpty()) {
+        view->hasTranscript = true;
+        view->transcript->appendMarkdown(markdown);
     }
-    const QString normalized = normalizeThinkingTags(markdown);
-    if (normalized.isEmpty()) {
-        return;
-    }
-    if (!view->transcript.isEmpty()) {
-        view->transcript += QStringLiteral("\n\n");
-    }
-    view->transcript += normalized;
-    renderTask(view);
 }
 
-void R2AIWidget::renderTask(TaskView *view)
+void R2AIWidget::appendAssistant(TaskView *view, const QString &output, const QString &finalReply)
 {
-    if (!view || !view->outputBrowser) {
-        return;
+    if (!output.isEmpty()) {
+        view->hasTranscript = true;
+        view->transcript->appendAssistant(output, finalReply);
     }
-    Markdown::render(view->outputBrowser, view->transcript);
 }
 
 void R2AIWidget::updateApprovalPanel(TaskView *view)
@@ -1414,10 +2368,12 @@ void R2AIWidget::interruptTask(TaskView *view)
         view->finished = true;
         view->context = {};
         view->instructions = {};
+        view->approvalPanel->hide();
         appendMarkdown(view, tr("**Interrupted**"));
         updateTaskStatus(view);
         updateTaskTabTitle(view);
         updateCurrentControls();
+        scheduleQueuedPrompt(view);
     }
 }
 
@@ -1437,13 +2393,9 @@ bool R2AIWidget::runTaskAction(TaskView *view, const QString &command, const QSt
     if (!accepted && !view->approvalPanel->isVisible()) {
         appendMarkdown(view, fencedMarkdown(view->actionError));
     }
+    updateApprovalPanel(view);
     updateCurrentControls();
     return accepted;
-}
-
-void R2AIWidget::onInterruptCurrentClicked()
-{
-    interruptTask(currentTaskView());
 }
 
 void R2AIWidget::updateCurrentControls()
@@ -1451,22 +2403,37 @@ void R2AIWidget::updateCurrentControls()
     TaskView *view = currentTaskView();
     const bool canAct = r2aiAvailable && !actionInProgress;
     const bool live = view && view->taskId > 0 && isLiveState(view->state);
-    const bool waitingForReply = view && !view->external && view->taskId > 0 && !view->finished;
+    const bool waitingForReply = live && !view->external;
+    const auto input = inputLineEdit->text().trimmed();
     sendButton->setVisible(r2aiAvailable);
-    sendButton->setEnabled(canAct && !waitingForReply && !inputLineEdit->text().trimmed().isEmpty());
-    interruptButton->setVisible(live);
-    interruptButton->setEnabled(canAct && live);
-    const bool savedPrompt = inputLineEdit->text().trimmed().startsWith('/');
-    toolsCheckBox->setEnabled(canAct && !waitingForReply && !savedPrompt);
-    const bool toolsEnabled = waitingForReply ? view->ownsFrontendTools
-                                              : toolsCheckBox->isChecked() && !savedPrompt;
-    const bool toolOptionsAvailable = view && !view->external && toolsEnabled;
-    const bool yolo = view && view->yolo;
-    toolOptionsButton->setEnabled(canAct && toolOptionsAvailable);
-    yoloAction->setChecked(yolo);
-    toolsCheckBox->setText(yolo && toolOptionsAvailable ? tr("Tools (YOLO)") : tr("Tools"));
+    sendButton->setEnabled(canAct && (live || !input.isEmpty()));
+    sendButton->setGlyph(live ? ComposerButton::Glyph::Stop : ComposerButton::Glyph::Send);
+    sendButton->setAccessibleName(live ? tr("Stop response") : tr("Send message"));
+    sendButton->setToolTip(live ? tr("Stop response") : tr("Send message (Enter)"));
+    followUpButton->setVisible(r2aiAvailable && live && !input.isEmpty());
+    followUpButton->setEnabled(canAct);
+    followUpButton->setToolTip(
+        waitingForReply ? tr("Queue follow-up (Enter)") : tr("Send in a new conversation (Enter)"));
+    followUpButton->setAccessibleName(
+        waitingForReply ? tr("Queue follow-up") : tr("Send in a new conversation"));
+    if (r2aiAvailable) {
+        inputLineEdit->setPlaceholderText(
+            waitingForReply ? tr("Queue a follow-up…") : tr("Ask anything or type / for prompts"));
+    }
 
-    updateApprovalPanel(view);
+    toolsAction->setEnabled(canAct);
+    const bool toolsEnabled = waitingForReply ? view->ownsFrontendTools : toolsAction->isChecked();
+    yoloAction->setEnabled(canAct && yoloAvailable && view && !view->external && toolsEnabled);
+    yoloAction->setChecked(view && view->yolo);
+    const int queued = view ? view->queuedPrompts.size() : 0;
+    clearQueueAction->setVisible(queued > 0);
+    queueLabel->setVisible(queued > 0);
+    if (queued > 0) {
+        queueLabel->setText(
+            queued == 1 ? tr("1 follow-up queued") : tr("%1 follow-ups queued").arg(queued));
+        queueLabel->setToolTip(QStringLiteral("<qt>%1</qt>")
+                                   .arg(view->queuedPrompts.head().text.left(160).toHtmlEscaped()));
+    }
 }
 
 void R2AIWidget::onSettingsClicked()

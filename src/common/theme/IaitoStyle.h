@@ -7,7 +7,9 @@
 #include <QPointer>
 #include <QProxyStyle>
 
+class QTabBar;
 class QTimer;
+class QToolButton;
 
 class IaitoStyle : public QProxyStyle
 {
@@ -17,6 +19,9 @@ public:
     explicit IaitoStyle();
 
     static IaitoStyle *instance();
+    static void stylePanelTabs(QTabBar *tabBar);
+    static QSize panelButtonSize();
+    static QToolButton *createPanelTabCloseButton(QWidget *parent);
 
     void setTheme(const Theme &theme, const QPalette &palette);
     const Theme &theme() const { return m_theme; }

@@ -14,7 +14,6 @@
 #include <QDockWidget>
 #include <QEvent>
 #include <QEventLoop>
-#include <QFontMetrics>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHash>
@@ -72,17 +71,6 @@ bool windowsTheme()
 {
     const auto *style = IaitoStyle::instance();
     return style && style->theme().skin == Skin::Windows;
-}
-
-QSize dockChromeSize()
-{
-    const auto *style = IaitoStyle::instance();
-    QSize size = touchTheme() ? QSize(24, 48) : QSize(16, 18);
-    if (style && style->theme().skin == Skin::Windows) {
-        size = QSize(style->theme().metrics.iconSize, style->theme().metrics.controlHeight);
-    }
-    size.setHeight(qMax(size.height(), QFontMetrics(qApp->font()).height() + 4));
-    return size;
 }
 
 // Four opaque strips outline the active frame without changing its layout.
@@ -212,7 +200,7 @@ QWidget *newDockDragHandleTitleBar(QWidget *parent, bool withControls, bool with
     handle->setProperty("touchDockHandle", touchTheme());
     const bool classic = windowsTheme();
     handle->setProperty("classicDockHandle", classic);
-    const QSize chromeSize = dockChromeSize();
+    const QSize chromeSize = IaitoStyle::panelButtonSize();
     handle->setProperty("dockChromeSize", chromeSize);
     handle->setCursor(Qt::SizeAllCursor);
     handle->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -651,7 +639,7 @@ void DockManager::configureDockWidget(QDockWidget *dock)
         && titleBar->property(dockHandleResizeGripProperty).toBool() == floating
         && titleBar->property("touchDockHandle").toBool() == touchTheme()
         && titleBar->property("classicDockHandle").toBool() == windowsTheme()
-        && titleBar->property("dockChromeSize").toSize() == dockChromeSize()) {
+        && titleBar->property("dockChromeSize").toSize() == IaitoStyle::panelButtonSize()) {
         if (wantControls) {
             if (auto *label = titleBar->findChild<QLabel *>(QStringLiteral("dockDragHandleTitle"))) {
                 label->setText(dock->windowTitle());
@@ -800,13 +788,12 @@ bool DockManager::configureDockTabBar(QTabBar *tabBar)
     }
     const bool configured = tabBar->property(dockTabBarConfiguredProperty).toBool();
     tabBar->setProperty(dockTabBarConfiguredProperty, true);
+    IaitoStyle::stylePanelTabs(tabBar);
     tabBar->setMouseTracking(true);
     tabBar->setAttribute(Qt::WA_Hover, true);
     tabBar->setMovable(true);
     tabBar->setTabsClosable(false);
     tabBar->setExpanding(true);
-    tabBar->setElideMode(Qt::ElideRight);
-    tabBar->setUsesScrollButtons(true);
     // The icon and hover close button share one slot; neither changes the tab width.
     for (int i = 0; i < tabBar->count(); ++i) {
         if (!qobject_cast<QLabel *>(tabBar->tabButton(i, QTabBar::LeftSide))) {
@@ -816,7 +803,7 @@ bool DockManager::configureDockTabBar(QTabBar *tabBar)
             icon->setAttribute(Qt::WA_TransparentForMouseEvents);
             tabBar->setTabButton(i, QTabBar::LeftSide, icon);
         }
-        const int iconSize = dockChromeSize().width();
+        const int iconSize = IaitoStyle::panelButtonSize().width();
         tabBar->tabButton(i, QTabBar::LeftSide)->setFixedSize(iconSize, iconSize);
         // Do not also let Qt reserve a separate icon next to the title.
         tabBar->setTabIcon(i, QIcon());
@@ -1072,15 +1059,8 @@ QToolButton *DockManager::dockTabCloseButton(QTabBar *tabBar)
         return button;
     }
 
-    button = new QToolButton(tabBar);
+    button = IaitoStyle::createPanelTabCloseButton(tabBar);
     button->setObjectName(QStringLiteral("dockTabCloseButton"));
-    button->setAutoRaise(true);
-    button->setCursor(Qt::ArrowCursor);
-    button->setFocusPolicy(Qt::NoFocus);
-    button->setText(QString(QChar(0x00d7)));
-    button->setStyleSheet(QStringLiteral(
-        "QToolButton { border: 0px; background: transparent; padding: 0px; }"
-        "QToolButton:hover { background: palette(midlight); }"));
     button->setToolTip(tr("Close panel"));
     button->hide();
     connect(button, &QToolButton::clicked, this, [this, button]() {

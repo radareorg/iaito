@@ -1210,7 +1210,9 @@ void MainWindow::initUI()
     QShortcut *close_tab_shortcut
         = ShortcutMgr()->registerShortcut("global.closeTab", this, Qt::ApplicationShortcut);
     connect(close_tab_shortcut, &QShortcut::activated, this, [this]() {
-        if (m_dockManager) {
+        if (r2aiDock && r2aiDock->hasConversationFocus()) {
+            r2aiDock->closeCurrentConversation();
+        } else if (m_dockManager) {
             m_dockManager->closeCurrentTab();
         }
     });
@@ -1228,7 +1230,11 @@ void MainWindow::initUI()
             QStringLiteral("global.selectPanelTab%1").arg(index + 1), this);
         shortcut->setAutoRepeat(false);
         connect(shortcut, &QShortcut::activated, m_dockManager, [this, index]() {
-            m_dockManager->selectCurrentPanelTab(index);
+            if (r2aiDock && r2aiDock->hasConversationFocus()) {
+                r2aiDock->selectConversation(index);
+            } else {
+                m_dockManager->selectCurrentPanelTab(index);
+            }
         });
     }
 
