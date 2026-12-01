@@ -10,6 +10,7 @@
 #include <QPoint>
 #include <QPointer>
 #include <QRect>
+#include <QSet>
 #include <QSize>
 #include <QString>
 #include <QStringList>
@@ -18,6 +19,7 @@ class MainWindow;
 class DockBackend;
 class IaitoDockWidget;
 class QDockWidget;
+class QMenu;
 class QTabBar;
 class QToolButton;
 class QMouseEvent;
@@ -96,6 +98,9 @@ private:
     bool updateEmptyDockTabBar(QTabBar *tabBar);
     bool configureDockTabBar(QTabBar *tabBar);
     bool isMainDockTabBar(QTabBar *tabBar) const;
+    QSet<IaitoDockWidget *> dockTabGroup(QTabBar *tabBar) const;
+    void updateDockTabComboBox(QTabBar *tabBar);
+    void addDockTabModeAction(QMenu *menu, QTabBar *tabBar);
     void updateDockTabCloseButtons(QTabBar *tabBar, int hoveredIndex = -2);
     QToolButton *dockTabCloseButton(QTabBar *tabBar);
     void closeDockTab(QTabBar *tabBar, int index);
@@ -130,6 +135,7 @@ private:
 
     QList<IaitoDockWidget *> dockWidgets;
     QList<IaitoDockWidget *> pluginDocks;
+    QList<QSet<IaitoDockWidget *>> compactDockTabGroups;
     QMap<QString, std::function<IaitoDockWidget *(MainWindow *)>> widgetTypeToConstructorMap;
 
     QPointer<IaitoDockWidget> activeDock;
