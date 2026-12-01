@@ -12,8 +12,8 @@
 
 #include <memory>
 
+class ConsoleProcess;
 class QCompleter;
-class QProcess;
 class QToolButton;
 class QShortcut;
 
@@ -74,12 +74,15 @@ public:
 
 private:
     void scrollOutputToEnd();
+    QStringList &commandHistory();
     void historyAdd(const QString &input);
     void invalidateHistoryPosition();
     void removeLastLine();
     void executeCommand(const QString &input);
     void runPackageManager(const QString &arguments);
-    enum class Language { R2, JavaScript, Sql };
+    void runShellCommand(const QString &input);
+    void runConsoleProcess(ConsoleProcess *process, const QString &program, const QStringList &args);
+    enum class Language { R2, JavaScript, Sql, Shell };
     void setLanguage(Language language);
     void sendToStdin(const QString &input);
     void setWrap(bool wrap);
@@ -91,7 +94,7 @@ private:
     void redirectOutput();
 
     QSharedPointer<CommandTask> commandTask;
-    QProcess *packageManagerProcess = nullptr;
+    ConsoleProcess *consoleProcess = nullptr;
 
     std::unique_ptr<Ui::ConsoleWidget> ui;
     QAction *actionWrapLines;
@@ -100,6 +103,7 @@ private:
     int maxHistoryEntries;
     int lastHistoryPosition;
     QStringList history;
+    QStringList shellHistory;
     QToolButton *languageButton = nullptr;
     Language language = Language::R2;
     bool completionActive;
