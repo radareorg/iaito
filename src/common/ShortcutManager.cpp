@@ -471,6 +471,12 @@ const QVector<ShortcutDescriptor> &catalog()
              {},
              QKeySequence::Copy});
         t.append(
+            {"decompiler.find",
+             ShortcutScope::Decompiler,
+             QT_TR_NOOP("Find in decompiler"),
+             {},
+             QKeySequence::Find});
+        t.append(
             {"decompiler.cursorLeft",
              ShortcutScope::Decompiler,
              QT_TR_NOOP("Move cursor left"),

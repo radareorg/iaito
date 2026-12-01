@@ -97,6 +97,8 @@ private:
     QHash<RVA, QString> disassemblyCache;
     QHash<QString, RVA> symbolTargets;
     QHash<RVA, QList<XrefDescription>> outgoingXRefsCache;
+    QList<QTextEdit::ExtraSelection> findMatches;
+    int currentFindMatch = -1;
     bool symbolTargetsReady = false;
     QTextCursor hoveredToken;
     QPoint tokenPressPosition;
@@ -175,6 +177,11 @@ private:
      */
     void updateSelection();
     void setDecompilerSelections(QList<QTextEdit::ExtraSelection> selections);
+    void showFindBar();
+    void closeFindBar();
+    void updateFindMatches(bool jump);
+    void stepFindMatch(bool backward);
+    void showFindMatch();
     void setHoveredToken(const QTextCursor &cursor);
     void updateDecompilerHover(const QPoint &pos, Qt::MouseButtons buttons);
     void refreshDecompilerHover();

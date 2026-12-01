@@ -47,6 +47,8 @@
 #include <QUrl>
 #include <QWheelEvent>
 
+static constexpr int findMatchProperty = QTextFormat::UserProperty + 1;
+
 DecompilerWidget::DecompilerWidget(MainWindow *main)
     : MemoryDockWidget(MemoryWidgetType::Decompiler, main)
     , mCtxMenu(new DecompilerContextMenu(this, main))
@@ -144,6 +146,18 @@ DecompilerWidget::DecompilerWidget(MainWindow *main)
     mCtxMenu->addSeparator();
     using ContextMenuIcons::Icon;
     using ContextMenuIcons::setIcon;
+    auto *findAction = new QAction(tr("Find"), this);
+    ShortcutMgr()->bindAction("decompiler.find", findAction);
+    findAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    findAction->setAutoRepeat(false);
+    connect(findAction, &QAction::triggered, this, &DecompilerWidget::showFindBar);
+    mCtxMenu->insertAction(mCtxMenu->actions().first(), findAction);
+    ui->findEdit->installEventFilter(this);
+    connect(ui->findEdit, &QLineEdit::textChanged, this, [this]() { updateFindMatches(true); });
+    connect(ui->findPrevious, &QToolButton::clicked, this, [this]() { stepFindMatch(true); });
+    connect(ui->findNext, &QToolButton::clicked, this, [this]() { stepFindMatch(false); });
+    connect(ui->closeFind, &QToolButton::clicked, this, &DecompilerWidget::closeFindBar);
+
     auto bindEditorAction = [this](const char *id, QAction *action) {
         ShortcutMgr()->bindAction(id, action);
         action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
@@ -237,12 +251,18 @@ DecompilerWidget::DecompilerWidget(MainWindow *main)
     connect(Core(), &IaitoCore::functionsChanged, this, &DecompilerWidget::invalidateTokenTargets);
     connect(Core(), &IaitoCore::functionRenamed, this, &DecompilerWidget::invalidateTokenTargets);
 
-    // Esc to seek backward
+    // Esc dismisses Find before seeking backward.
     QAction *seekPrevAction = new QAction(this);
     ShortcutMgr()->bindAction("decompiler.seekPrev", seekPrevAction);
     seekPrevAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     addAction(seekPrevAction);
-    connect(seekPrevAction, &QAction::triggered, seekable, &IaitoSeekable::seekPrev);
+    connect(seekPrevAction, &QAction::triggered, this, [this]() {
+        if (ui->findBar->isHidden()) {
+            seekable->seekPrev();
+        } else {
+            closeFindBar();
+        }
+    });
 
     QAction *switchAction = new QAction(this);
     ShortcutMgr()->bindAction("decompiler.switchToDisassembly", switchAction);
@@ -1381,6 +1401,89 @@ void DecompilerWidget::setupFonts()
     ui->textEdit->setFont(Config()->getFont());
 }
 
+void DecompilerWidget::showFindBar()
+{
+    if (ui->findBar->isHidden()) {
+        ui->findBar->show();
+        updateFindMatches(true);
+    }
+    ui->findEdit->setFocus(Qt::ShortcutFocusReason);
+    ui->findEdit->selectAll();
+}
+
+void DecompilerWidget::closeFindBar()
+{
+    ui->findBar->hide();
+    updateFindMatches(false);
+    ui->textEdit->setFocus(Qt::ShortcutFocusReason);
+}
+
+void DecompilerWidget::updateFindMatches(bool jump)
+{
+    QTextCursor cursor = ui->textEdit->textCursor();
+    const bool hadFindSelection = currentFindMatch >= 0
+                                  && cursor == findMatches.at(currentFindMatch).cursor;
+    findMatches = ui->findBar->isHidden()
+                      ? QList<QTextEdit::ExtraSelection>()
+                      : createHighlightSelections(ui->textEdit, ui->findEdit->text());
+    for (auto &match : findMatches) {
+        match.format.setProperty(findMatchProperty, true);
+    }
+    currentFindMatch = -1;
+    if (jump && !findMatches.isEmpty()) {
+        const auto first = std::lower_bound(
+            findMatches.cbegin(),
+            findMatches.cend(),
+            cursor.selectionStart(),
+            [](const QTextEdit::ExtraSelection &match, int position) {
+                return match.cursor.selectionStart() < position;
+            });
+        currentFindMatch = first == findMatches.cend() ? 0 : int(first - findMatches.cbegin());
+    } else if (hadFindSelection) {
+        cursor.clearSelection();
+        ui->textEdit->setTextCursor(cursor);
+    }
+    showFindMatch();
+}
+
+void DecompilerWidget::stepFindMatch(bool backward)
+{
+    const int count = findMatches.size();
+    if (count == 0) {
+        return;
+    }
+    if (backward) {
+        currentFindMatch = currentFindMatch <= 0 ? count - 1 : currentFindMatch - 1;
+    } else {
+        currentFindMatch = (currentFindMatch + 1) % count;
+    }
+    showFindMatch();
+}
+
+void DecompilerWidget::showFindMatch()
+{
+    if (currentFindMatch >= 0) {
+        // The selected cursor reveals enclosing folds and avoids a synchronized seek.
+        ui->textEdit->setTextCursor(findMatches.at(currentFindMatch).cursor);
+        ui->textEdit->ensureCursorVisible();
+    }
+    QString status;
+    if (!ui->findBar->isHidden() && !ui->findEdit->text().isEmpty()) {
+        if (findMatches.isEmpty()) {
+            status = tr("No matches");
+        } else if (currentFindMatch >= 0) {
+            status = tr("%1 of %2").arg(currentFindMatch + 1).arg(findMatches.size());
+        } else {
+            status = findMatches.size() == 1 ? tr("1 match")
+                                             : tr("%n matches", nullptr, int(findMatches.size()));
+        }
+    }
+    ui->findStatus->setText(status);
+    ui->findPrevious->setEnabled(!findMatches.isEmpty());
+    ui->findNext->setEnabled(!findMatches.isEmpty());
+    setDecompilerSelections(ui->textEdit->extraSelections());
+}
+
 void DecompilerWidget::updateSelection()
 {
     QList<QTextEdit::ExtraSelection> extraSelections;
@@ -1466,7 +1569,10 @@ void DecompilerWidget::setDecompilerSelections(QList<QTextEdit::ExtraSelection> 
         std::remove_if(
             selections.begin(),
             selections.end(),
-            [](const QTextEdit::ExtraSelection &s) { return s.format.boolProperty(hoverProperty); }),
+            [](const QTextEdit::ExtraSelection &selection) {
+                return selection.format.boolProperty(hoverProperty)
+                       || selection.format.boolProperty(findMatchProperty);
+            }),
         selections.end());
     if (hoveredToken.hasSelection()) {
         QTextEdit::ExtraSelection hover;
@@ -1474,6 +1580,13 @@ void DecompilerWidget::setDecompilerSelections(QList<QTextEdit::ExtraSelection> 
         hover.format.setBackground(ConfigColor("wordHighlight"));
         hover.format.setProperty(hoverProperty, true);
         selections.append(hover);
+    }
+    const auto findStart = selections.size();
+    selections.append(findMatches);
+    if (currentFindMatch >= 0) {
+        auto &match = selections[findStart + currentFindMatch];
+        match.format.setBackground(ui->textEdit->palette().highlight());
+        match.format.setForeground(ui->textEdit->palette().highlightedText());
     }
     ui->textEdit->setExtraSelections(selections);
 }
@@ -1527,6 +1640,13 @@ void DecompilerWidget::refreshDecompilerHover()
 
 bool DecompilerWidget::eventFilter(QObject *obj, QEvent *event)
 {
+    if (event->type() == QEvent::KeyPress && obj == ui->findEdit) {
+        auto *key = static_cast<QKeyEvent *>(event);
+        if (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) {
+            stepFindMatch(key->modifiers() & Qt::ShiftModifier);
+            return true;
+        }
+    }
     if (event->type() == QEvent::ContextMenu
         && (obj == ui->textEdit || obj == ui->textEdit->viewport())) {
         showDecompilerContextMenu(*static_cast<QContextMenuEvent *>(event));
@@ -1966,6 +2086,8 @@ void DecompilerWidget::updateDisplayedCode(bool preserveFolds)
 {
     hoveredToken = {};
     pressedTokenTarget = RVA_INVALID;
+    findMatches.clear();
+    currentFindMatch = -1;
     connectCursorPositionChanged(false);
     if (syntaxHighlighter) {
         syntaxHighlighter->setDocument(nullptr);
@@ -1992,6 +2114,9 @@ void DecompilerWidget::updateDisplayedCode(bool preserveFolds)
         // Use queued connection to perform rehighlight after the current
         // event has been processed to avoid re-entrancy.
         QMetaObject::invokeMethod(syntaxHighlighter, "rehighlight", Qt::QueuedConnection);
+    }
+    if (!ui->findBar->isHidden()) {
+        updateFindMatches(false);
     }
     refreshDecompilerHover();
 }
