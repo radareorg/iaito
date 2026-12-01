@@ -108,6 +108,35 @@ private slots:
         QTRY_VERIFY(restored->isVisibleToUser());
     }
 
+    void defaultSidebarRestoresFunctionsTab()
+    {
+        {
+            MainWindow main;
+            QVERIFY(QMetaObject::invokeMethod(&main, "on_actionDefault_triggered"));
+            main.show();
+            auto *functions = main.findChild<IaitoDockWidget *>("FunctionsWidget");
+            QVERIFY(functions);
+            QTRY_VERIFY(functions->isVisibleToUser());
+            functions->hide();
+            main.saveSettings();
+        }
+
+        MainWindow reopened;
+        reopened.finalizeOpen();
+        QTRY_VERIFY(reopened.isUiReady());
+        auto *functions = reopened.findChild<IaitoDockWidget *>("FunctionsWidget");
+        QVERIFY(functions);
+        QCOMPARE(reopened.dockWidgetArea(functions), Qt::LeftDockWidgetArea);
+        const auto tabs = reopened.tabifiedDockWidgets(functions);
+        for (const char *name : {"SymbolsWidget", "ImportsWidget", "ExportsWidget"}) {
+            auto *dock = reopened.findChild<IaitoDockWidget *>(name);
+            QVERIFY(dock);
+            QVERIFY(tabs.contains(dock));
+            QVERIFY(!dock->isHidden());
+        }
+        QTRY_VERIFY(functions->isVisibleToUser());
+    }
+
     void explicitPanelContentMinimumIsPreserved()
     {
         MainWindow main;

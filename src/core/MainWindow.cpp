@@ -3932,6 +3932,11 @@ void MainWindow::setViewLayout(const QString &name)
             // likely want to use it.
             dock->show();
         }
+        // A saved layout can hide the Functions tab in the default desktop sidebar.
+        if (name == LAYOUT_DEFAULT && !mobileUI && !functionsDock->isFloating()
+            && dockWidgetArea(functionsDock) == Qt::LeftDockWidgetArea) {
+            functionsDock->show();
+        }
     } else {
         if (isDebug) {
             showDebugDocks();
