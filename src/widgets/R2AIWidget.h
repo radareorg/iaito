@@ -71,6 +71,8 @@ private:
         QString pendingToolArgs;
         QJsonObject context;
         QJsonArray instructions;
+        QString binaryInfo;
+        QString functionCount;
         QString toolResult;
         QString toolError;
         QString actionError;

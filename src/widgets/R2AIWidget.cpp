@@ -49,6 +49,7 @@ constexpr int MAX_TAB_TITLE_LENGTH = 36;
 constexpr int MAX_INSTRUCTIONS = 16;
 const auto CONTEXT_TOOL = QStringLiteral("iaito_context");
 const auto DISASSEMBLY_TOOL = QStringLiteral("iaito_disassembly");
+const auto COMMAND_TOOL = QStringLiteral("iaito_r2cmd");
 
 QString frontendTools()
 {
@@ -64,15 +65,28 @@ QString frontendTools()
         {"additionalProperties", false}};
     const QJsonObject context{
         {"name", CONTEXT_TOOL},
-        {"description", "Get the captured iaito address and function context."},
+        {"description",
+         "Get the number of analyzed functions and the captured iaito address context."},
         {"parameters", contextParameters}};
     const QJsonObject disassembly{
         {"name", DISASSEMBLY_TOOL},
         {"description", "Read a bounded list of instructions from the captured address in iaito."},
         {"parameters", disassemblyParameters}};
+    const QJsonObject command{
+        {"name", COMMAND_TOOL},
+        {"description", "Get radare2 output for i (binary info) or aflc (analyzed function count)."},
+        {"parameters",
+         QJsonObject{
+             {"type", "object"},
+             {"properties",
+              QJsonObject{
+                  {"command", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"i", "aflc"}}}}}},
+             {"required", QJsonArray{"command"}},
+             {"additionalProperties", false}}}};
     const QJsonArray tools{
         QJsonObject{{"type", "function"}, {"function", context}},
-        QJsonObject{{"type", "function"}, {"function", disassembly}}};
+        QJsonObject{{"type", "function"}, {"function", disassembly}},
+        QJsonObject{{"type", "function"}, {"function", command}}};
     return QStringLiteral("base64:")
            + QString::fromLatin1(QJsonDocument(tools).toJson(QJsonDocument::Compact).toBase64());
 }
@@ -485,6 +499,7 @@ void R2AIWidget::setupUI()
     inputLineEdit = new QLineEdit(container);
     inputLineEdit->setAccessibleName(tr("AI prompt"));
     toolsCheckBox = new QCheckBox(tr("Tools"), container);
+    toolsCheckBox->setChecked(true);
     toolsCheckBox->setToolTip(
         tr("Let the model request local context. Review each result before sharing."));
     contextButton = new QPushButton(container);
@@ -699,6 +714,8 @@ void R2AIWidget::resetTurn(TaskView *view)
     view->actionError.clear();
     view->context = {};
     view->instructions = {};
+    view->binaryInfo.clear();
+    view->functionCount.clear();
 }
 
 void R2AIWidget::recordTurn(TaskView *view, const QString &reply)
@@ -865,6 +882,15 @@ void R2AIWidget::onSendClicked()
             config.set("r2ai.async.tools", tools);
             view->ownsFrontendTools = useTools && Core()->getConfig("r2ai.async.tools") == tools;
         }
+        if (view->ownsFrontendTools) {
+            config.set(
+                "r2ai.system",
+                Core()->getConfig("r2ai.system")
+                    + QStringLiteral(
+                        "\nUse the advertised iaito tools to answer questions about "
+                        "the live session. Call iaito_r2cmd for i or aflc when the "
+                        "user asks for those radare2 commands."));
+        }
         if (useTools && !view->ownsFrontendTools) {
             view->state = QStringLiteral("error");
             appendMarkdown(view, tr("r2ai rejected the iaito tool definitions."));
@@ -1000,6 +1026,9 @@ void R2AIWidget::updateTaskFromJson(const QJsonObject &task)
         view->external = true;
         attachTaskId(view, taskId);
     }
+    if (view->finished) {
+        return;
+    }
 
     view->state = task.value(QStringLiteral("state")).toString();
     const QString title = task.value(QStringLiteral("title")).toString();
@@ -1050,17 +1079,35 @@ void R2AIWidget::updateTaskFromJson(const QJsonObject &task)
     updateApprovalPanel(view);
 
     if (isFinalState(view->state)) {
-        if (!view->finished && view->state == QLatin1String("complete")) {
+        if (view->state == QLatin1String("complete")) {
             static const QRegularExpression thinking(
                 QStringLiteral("<thinking>[\\s\\S]*?</thinking>"));
-            const QString reply
-                = task.value(QStringLiteral("response"))
-                      .toString(stripAnsi(view->assistantOutput).remove(thinking).trimmed());
-            recordTurn(view, reply);
+            const QString captured = stripAnsi(view->assistantOutput).remove(thinking).trimmed();
+            const QString response = task.value(QStringLiteral("response")).toString().trimmed();
+            const QString reply = response.isEmpty() ? captured : response;
+            if (reply.isEmpty() && !view->external) {
+                view->state = QStringLiteral("error");
+                if (error.isEmpty()) {
+                    appendMarkdown(view, tr("The model finished without a reply."));
+                }
+            } else if (
+                !view->external && reply.endsWith(QLatin1String("</tool_call>"))
+                && (reply.startsWith(QLatin1String("<tool_call>"))
+                    || reply.contains(QLatin1String("\n<tool_call>")))) {
+                view->state = QStringLiteral("error");
+                appendMarkdown(view, tr("The model returned an unhandled tool request."));
+            } else {
+                if (!response.isEmpty() && !captured.endsWith(response)) {
+                    appendMarkdown(view, formatR2AiOutput(response));
+                }
+                recordTurn(view, reply);
+            }
         }
         view->finished = true;
         view->context = {};
         view->instructions = {};
+        view->binaryInfo.clear();
+        view->functionCount.clear();
         view->approvalPanel->hide();
     }
 
@@ -1168,13 +1215,28 @@ void R2AIWidget::updateApprovalPanel(TaskView *view)
 
 void R2AIWidget::captureContext(TaskView *view, RVA address)
 {
+    const bool fileOpen = !Core()->getOpenedFiles().isEmpty();
+    view->context = {{"file_open", fileOpen}};
+    view->functionCount = stripAnsi(Core()->cmd("aflc")).trimmed();
+    bool hasCount = false;
+    const int count = view->functionCount.toInt(&hasCount);
+    if (hasCount) {
+        view->context.insert("analyzed_functions", count);
+    }
+    if (fileOpen) {
+        view->binaryInfo = stripAnsi(Core()->cmd("i")).trimmed();
+        constexpr int maxInfoLength = 2048;
+        if (view->binaryInfo.size() > maxInfoLength) {
+            view->binaryInfo = view->binaryInfo.left(maxInfoLength)
+                               + QStringLiteral("\n[truncated]");
+        }
+    }
     if (address == RVA_INVALID || !Core()->isAddressMapped(address)) {
         return;
     }
-    view->context
-        = {{"address", RAddressString(address)},
-           {"architecture", Core()->getConfig("asm.arch")},
-           {"bits", Core()->getConfigi("asm.bits")}};
+    view->context.insert("address", RAddressString(address));
+    view->context.insert("architecture", Core()->getConfig("asm.arch"));
+    view->context.insert("bits", Core()->getConfigi("asm.bits"));
     {
         auto core = Core()->core();
         if (const RAnalFunction *function = Core()->functionIn(address)) {
@@ -1225,11 +1287,6 @@ void R2AIWidget::validateToolCall(TaskView *view)
         view->toolError = tr("The tool arguments must be a JSON object.");
         return;
     }
-    if (view->context.isEmpty()) {
-        view->toolError = tr("No mapped address was available when this task started.");
-        return;
-    }
-
     const QJsonObject values = arguments.object();
     if (view->pendingTool == CONTEXT_TOOL) {
         if (!values.isEmpty()) {
@@ -1237,6 +1294,17 @@ void R2AIWidget::validateToolCall(TaskView *view)
             return;
         }
         view->toolResult = QString::fromUtf8(QJsonDocument(view->context).toJson());
+    } else if (view->pendingTool == COMMAND_TOOL) {
+        const QString command = values.value("command").toString();
+        if (values.size() != 1
+            || (command != QLatin1String("i") && command != QLatin1String("aflc"))) {
+            view->toolError = tr("Choose a supported read-only command: i or aflc.");
+            return;
+        }
+        view->toolResult = command == QLatin1String("i") ? view->binaryInfo : view->functionCount;
+        if (view->toolResult.isEmpty()) {
+            view->toolError = tr("radare2 returned no output for %1.").arg(command);
+        }
     } else if (view->pendingTool == DISASSEMBLY_TOOL) {
         const int count = values.value("count").toInt();
         if (values.size() != 1 || count < 1 || count > MAX_INSTRUCTIONS) {
@@ -1276,6 +1344,9 @@ void R2AIWidget::answerFrontendTool(TaskView *view, const QString &result)
         const QString note = result == view->toolResult ? tr("Shared %1").arg(view->pendingTool)
                                                         : tr("Declined %1").arg(view->pendingTool);
         appendMarkdown(view, QStringLiteral("**%1**").arg(note));
+        if (result == view->toolResult && view->pendingTool == COMMAND_TOOL) {
+            appendMarkdown(view, tr("**radare2 output**\n\n%1").arg(fencedMarkdown(result)));
+        }
         view->state = QStringLiteral("running");
         updateTaskStatus(view);
         pollAsyncTasks();

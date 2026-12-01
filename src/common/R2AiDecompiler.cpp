@@ -1,6 +1,7 @@
 #include "R2AiDecompiler.h"
 #include "CodeMetaRange.h"
 #include "Iaito.h"
+#include "TempConfig.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -252,7 +253,6 @@ R2AiDecompiler::~R2AiDecompiler()
     pollTimer->stop();
     if (taskId > 0) {
         Core()->cmd(QStringLiteral("r2ai -sk %1").arg(taskId));
-        restoreAsyncPurgeConfig();
     }
     clearCache();
 }
@@ -292,25 +292,6 @@ QString R2AiDecompiler::commandAt(RVA addr) const
 QString R2AiDecompiler::codeFromOutput(const QByteArray &output) const
 {
     return takeCodeText(buildCodeMetaFromText(QString::fromUtf8(output)));
-}
-
-void R2AiDecompiler::ensureAsyncConfig()
-{
-    if (!asyncPurgeSaved) {
-        previousAsyncPurge = Core()->getConfigb(QStringLiteral("r2ai.async.purge"));
-        asyncPurgeSaved = true;
-    }
-    Core()->setConfig(QStringLiteral("r2ai.async"), true);
-    Core()->setConfig(QStringLiteral("r2ai.async.purge"), false);
-}
-
-void R2AiDecompiler::restoreAsyncPurgeConfig()
-{
-    if (!asyncPurgeSaved) {
-        return;
-    }
-    Core()->setConfig(QStringLiteral("r2ai.async.purge"), previousAsyncPurge);
-    asyncPurgeSaved = false;
 }
 
 void R2AiDecompiler::clearCache()
@@ -353,14 +334,20 @@ void R2AiDecompiler::decompileAt(RVA addr)
         return;
     }
 
-    ensureAsyncConfig();
     taskCacheKey = key;
     taskLastOutput.clear();
 
-    const QString result = Core()->cmd(commandAt(functionAddr));
+    QString result;
+    {
+        TempConfig config;
+        config.set("r2ai.async", true).set("r2ai.auto.yolo", false);
+        if (!Core()->getConfig("r2ai.async.tools").isNull()) {
+            config.set("r2ai.async.tools", "[]");
+        }
+        result = Core()->cmd(commandAt(functionAddr));
+    }
     taskId = queuedTaskId(result);
     if (taskId <= 0) {
-        restoreAsyncPurgeConfig();
         RCodeMeta *code = buildCodeMetaFromText(result);
         cache.insert(taskCacheKey, copyCodeMeta(code));
         taskCacheKey.clear();
@@ -384,7 +371,6 @@ void R2AiDecompiler::finishWithCode(RCodeMeta *code, bool storeInCache)
     taskId = 0;
     taskCacheKey.clear();
     taskLastOutput.clear();
-    restoreAsyncPurgeConfig();
     emit finished(code);
 }
 
@@ -400,8 +386,13 @@ void R2AiDecompiler::pollAsyncTask()
         return;
     }
 
-    ensureAsyncConfig();
-    const QJsonDocument document = parseJsonObjectResult(Core()->cmd(QStringLiteral("r2ai -sj")));
+    QString result;
+    {
+        TempConfig config;
+        config.set("r2ai.async.purge", false).set("r2ai.auto.yolo", false);
+        result = Core()->cmd(QStringLiteral("r2ai -sj"));
+    }
+    const QJsonDocument document = parseJsonObjectResult(result);
     if (!document.isObject()) {
         return;
     }
@@ -425,7 +416,8 @@ void R2AiDecompiler::pollAsyncTask()
         return;
     }
 
-    const QString output = currentTask.value(QStringLiteral("output")).toString();
+    const QString output = currentTask.value(QStringLiteral("response"))
+                               .toString(currentTask.value(QStringLiteral("output")).toString());
     if (!output.isEmpty()) {
         taskLastOutput = output;
     }

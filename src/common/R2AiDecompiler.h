@@ -19,14 +19,10 @@ private:
     int taskId = 0;
     QString taskCacheKey;
     QString taskLastOutput;
-    bool previousAsyncPurge = false;
-    bool asyncPurgeSaved = false;
     mutable bool offsetCommandChecked = false;
     mutable bool offsetCommandAvailable = false;
 
     QString cacheKeyForAddr(RVA addr) const;
-    void ensureAsyncConfig();
-    void restoreAsyncPurgeConfig();
     void finishWithCode(RCodeMeta *code, bool storeInCache);
     void finishWithWarning(const QString &message);
     void clearCache();
