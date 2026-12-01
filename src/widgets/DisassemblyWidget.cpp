@@ -706,16 +706,19 @@ void DisassemblyWidget::refreshDisasm(RVA offset)
         return;
     }
 
-    if (offset != RVA_INVALID) {
-        topOffset = offset;
-    }
-
-    if (topOffset == RVA_INVALID) {
+    const RVA address = offset == RVA_INVALID ? topOffset : offset;
+    if (address == RVA_INVALID) {
         return;
     }
 
+    int cachedIndex = cached ? indexOfLine(cachedLines, address) : -1;
+    if (offset != RVA_INVALID) {
+        // The listing already marks row boundaries, including undecodable instructions.
+        // Aligning one of those rows again can snap back to the previous valid instruction.
+        topOffset = cachedIndex >= 0 ? address : Core()->alignInstructionAddress(address);
+    }
+
     setHoveredToken({});
-    topOffset = Core()->alignInstructionAddress(topOffset);
 
     if (maxLines <= 0) {
         connectCursorPositionChanged(true);
@@ -735,13 +738,12 @@ void DisassemblyWidget::refreshDisasm(RVA offset)
     leftPanel->invalidateJumpLines();
     const QList<DisassemblyLine> oldLines = lines;
     if (cached) {
-        int index = indexOfLine(cachedLines, topOffset);
-        if (index < 0 || cachedLines.size() - index < maxLines) {
+        if (cachedIndex < 0 || cachedLines.size() - cachedIndex < maxLines) {
             // Miss while scrolling: fetch ahead so the next scrolls are free.
             cachedLines = fetchLines(topOffset, maxLines * 3);
-            index = 0;
+            cachedIndex = 0;
         }
-        lines = cachedLines.mid(index, maxLines);
+        lines = cachedLines.mid(cachedIndex, maxLines);
     } else {
         cachedLines = fetchLines(topOffset, maxLines);
         lines = cachedLines.mid(0, maxLines);
@@ -1109,7 +1111,7 @@ void DisassemblyWidget::scrollLines(int count)
         listing = lines;
         index = 0;
     }
-    if (count > 0) {
+    if (count > 0 || index >= -count) {
         index += count;
     } else {
         // The short exact step back is the anchor the cached lines must contain

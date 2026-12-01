@@ -9,6 +9,7 @@
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QWheelEvent>
 
 class TestDisassemblyWidget : public DisassemblyWidget
 {
@@ -211,6 +212,58 @@ private slots:
         QTest::newRow("normal") << qreal(14);
         QTest::newRow("fractional") << qreal(15.5);
         QTest::newRow("large") << qreal(20);
+    }
+
+    void wheelScrollAcrossFunctionHeader()
+    {
+        constexpr RVA padding = 0x2800;
+        constexpr RVA entry = padding + 12;
+        Core()->cmd("wx 1f2003d500000000000000001f2003d5c0035fd6 @ 0x2800");
+        Core()->cmd("af+ 0x280c scroll_header");
+        Core()->cmd("afb+ 0x280c 0x280c 8");
+
+        TempConfig config;
+        config.set("asm.functions", true).set("asm.lines", false);
+        DisassemblyWidget widget(nullptr);
+        widget.getSeekable()->setSynchronization(false);
+        widget.resize(1100, 700);
+        widget.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&widget));
+        auto *edit = qobject_cast<DisassemblyTextEdit *>(widget.getTextWidget());
+        QVERIFY(edit);
+        widget.getSeekable()->seek(padding);
+        widget.getSeekable()->seek(entry);
+        QVERIFY(!widget.getLines().isEmpty());
+        QCOMPARE(widget.getLines().first().offset, padding);
+
+        const QTextCursor header = edit->document()->find("scroll_header");
+        QVERIFY(!header.isNull());
+        const QPoint point = edit->cursorRect(header).center() - QPoint(2, 0);
+        QCOMPARE(edit->cursorOnCharacter(point).block(), header.block());
+        QTest::mouseMove(edit->viewport(), point);
+
+        const auto scroll = [&](int direction) {
+            const QPoint pixels(0, direction * edit->fontMetrics().lineSpacing());
+            QWheelEvent event(
+                point,
+                edit->viewport()->mapToGlobal(point),
+                pixels,
+                QPoint(),
+                Qt::NoButton,
+                Qt::NoModifier,
+                Qt::ScrollUpdate,
+                false);
+            QApplication::sendEvent(edit->viewport(), &event);
+            return widget.getLines().first().offset;
+        };
+        QCOMPARE(scroll(-1), padding + 4);
+        QCOMPARE(scroll(-1), padding + 8);
+        QCOMPARE(scroll(-1), entry);
+        QCOMPARE(scroll(-1), entry + 4);
+        QCOMPARE(scroll(1), entry);
+        QCOMPARE(scroll(1), padding + 8);
+        QCOMPARE(scroll(1), padding + 4);
+        QCOMPARE(scroll(1), padding);
     }
 
     void followToken_data()
