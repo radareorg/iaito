@@ -122,6 +122,59 @@ QString extentState(quint32 flags)
     }
     return {};
 }
+
+QString versionSource(const QString &source)
+{
+    using Widget = ForensicsWidget;
+    if (source == QLatin1String("current")) {
+        return Widget::tr("Current");
+    }
+    if (source == QLatin1String("snapshot")) {
+        return Widget::tr("Snapshot");
+    }
+    if (source == QLatin1String("backup")) {
+        return Widget::tr("Backup root");
+    }
+    if (source == QLatin1String("journal")) {
+        return Widget::tr("Journal");
+    }
+    if (source == QLatin1String("catalog")) {
+        return Widget::tr("Catalog");
+    }
+    return source;
+}
+
+QString versionMatch(FilesystemEvidence::Version::Match match)
+{
+    using Match = FilesystemEvidence::Version::Match;
+    using Widget = ForensicsWidget;
+    switch (match) {
+    case Match::Identity:
+        return Widget::tr("Identity");
+    case Match::Object:
+        return Widget::tr("Object ID");
+    case Match::Path:
+        return Widget::tr("Path only");
+    }
+    return {};
+}
+
+bool supportsVersions(
+    const FilesystemEvidence::Volume &volume, const FilesystemEvidence::Entry &entry)
+{
+    return volume.fileVersions && !entry.directory && !entry.namedStream
+           && (entry.type == 'f' || entry.type == R_FS_FILE_TYPE_REGULAR);
+}
+
+FilesystemEvidence::Entry namedStreamsDirectory(FilesystemEvidence::Entry entry, bool directoryById)
+{
+    entry.path += "/..namedfork";
+    if (entry.directory && !directoryById) {
+        entry.id = UT64_MAX;
+    }
+    entry.directory = true;
+    return entry;
+}
 } // namespace
 
 ForensicsWidget::ForensicsWidget(MainWindow *main)
@@ -156,6 +209,40 @@ ForensicsWidget::ForensicsWidget(MainWindow *main)
     ui->fileHex->setFont(mono);
     ui->imageHex->setFont(mono);
     ui->filePaging->hide();
+    ui->versionBanner->hide();
+    const int versionTab = ui->inspector->indexOf(ui->versionPage);
+    ui->inspector->setTabEnabled(versionTab, false);
+#if R2_ABIVERSION < 195
+    ui->inspector->removeTab(versionTab);
+#endif
+    ui->versions->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    ui->versions->header()->setStretchLastSection(false);
+    for (int column = 1; column < ui->versions->columnCount(); ++column) {
+        ui->versions->header()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
+    }
+    connect(ui->findVersions, &QPushButton::clicked, this, &ForensicsWidget::findVersions);
+    connect(
+        ui->versions,
+        &QTreeWidget::currentItemChanged,
+        this,
+        &ForensicsWidget::updateVersionActions);
+    connect(ui->previewVersion, &QPushButton::clicked, this, [this]() {
+        inspectVersion(ui->fileHex);
+    });
+    connect(ui->versions, &QTreeWidget::itemActivated, this, [this]() {
+        inspectVersion(ui->fileHex);
+    });
+    connect(ui->versionExtents, &QPushButton::clicked, this, [this]() {
+        inspectVersion(ui->extentPage);
+    });
+    connect(ui->exportVersion, &QPushButton::clicked, this, &ForensicsWidget::exportFileVersion);
+    connect(ui->returnToEntry, &QPushButton::clicked, this, [this]() {
+        activeVersion.reset();
+        fileOffset = 0;
+        updateFilePreview();
+        updateExtents();
+    });
+    updateVersionActions();
     ui->progressPanel->hide();
     ui->exportFiles->setEnabled(false);
     ui->previousPage->setIcon(style()->standardIcon(QStyle::SP_ArrowLeft));
@@ -285,20 +372,36 @@ ForensicsWidget::ForensicsWidget(MainWindow *main)
         });
         menu.addAction(tr("Bookmark Entry…"), this, &ForensicsWidget::bookmarkEntry);
         const auto entry = item->data(0, EntryRole).value<FilesystemEvidence::Entry>();
+        const auto &volume = sources.at(sourceIndex)->volumes().at(volumeIndex);
+        if (supportsVersions(volume, entry)) {
+            menu.addAction(tr("Find Versions"), this, &ForensicsWidget::findVersions);
+        }
+        if (volume.namedStreams && !entry.namedStream
+            && (!entry.directory || !entry.deleted || volume.filesystem == QLatin1String("ntfs"))) {
+            menu.addAction(tr("Browse Named Streams"), this, &ForensicsWidget::showNamedStreams);
+        }
 #if R2_ABIVERSION >= 188
         if (entry.deleted && !entry.directory) {
             auto *preview = menu.addAction(tr("Preview Recovery"));
             connect(preview, &QAction::triggered, this, [this]() {
                 checkRecovery(Method::Retained);
             });
-            auto *guess = menu.addAction(tr("Preview Contiguous Estimate"));
-            connect(guess, &QAction::triggered, this, [this]() {
-                checkRecovery(Method::Contiguous);
-            });
-            auto *exportGuess = menu.addAction(tr("Export Contiguous Estimate…"));
-            connect(exportGuess, &QAction::triggered, this, [this]() {
-                exportSelected(Method::Contiguous);
-            });
+            if (volume.filesystem == QLatin1String("fat")
+                || volume.filesystem == QLatin1String("ext2")) {
+                menu.addAction(tr("Preview Contiguous Estimate"), this, [this]() {
+                    checkRecovery(Method::Contiguous);
+                });
+                menu.addAction(tr("Export Contiguous Estimate…"), this, [this]() {
+                    exportSelected(Method::Contiguous);
+                });
+            }
+#if R2_ABIVERSION >= 190
+            if (volume.filesystem != QLatin1String("fat")) {
+                menu.addAction(tr("Map Salvageable Extents"), this, [this]() {
+                    checkRecovery(Method::Salvage);
+                });
+            }
+#endif
         }
 #endif
         menu.addSeparator();
@@ -513,13 +616,7 @@ void ForensicsWidget::showEvidenceItem(QTreeWidgetItem *item)
     ui->allocation->setVolume(volumeIndex >= 0 ? &source->volumes().at(volumeIndex) : nullptr);
     ui->searchScope->clear();
     ui->searchScope->addItem(tr("Whole volume"), 0);
-    if (volumeIndex >= 0 && source->volumes().at(volumeIndex).deletedEntries
-        && R2_ABIVERSION >= 188) {
-        ui->searchScope->addItem(tr("Free space"), uint(FilesystemEvidence::Free));
-        ui->searchScope->addItem(tr("Orphan space"), uint(FilesystemEvidence::Orphan));
-    }
     ui->searchResults->clear();
-    updateSearchControls();
     imageOffset = volumeIndex >= 0 ? source->volumes().at(volumeIndex).start : 0;
     ui->owners->clear();
     const QSignalBlocker blockViewSignals(ui->visibleEntries);
@@ -535,11 +632,21 @@ void ForensicsWidget::showEvidenceItem(QTreeWidgetItem *item)
     }
     if (volumeIndex >= 0) {
         const auto &volume = source->volumes().at(volumeIndex);
+        if (volume.allocationRanges) {
+            ui->searchScope->addItem(tr("Free space"), uint(FilesystemEvidence::Free));
+            ui->searchScope->addItem(tr("Orphan space"), uint(FilesystemEvidence::Orphan));
+        }
+        if (volume.unwrittenRanges) {
+            ui->searchScope->addItem(tr("Unwritten extents"), uint(FilesystemEvidence::Unwritten));
+        }
         if (volume.deletedEntries) {
             ui->visibleEntries->addItem(tr("Live and deleted"), int(View::All));
             ui->visibleEntries->addItem(tr("Deleted entries"), int(View::Deleted));
             if (volume.filesystem == QLatin1String("ext2")) {
                 ui->visibleEntries->addItem(tr("Free inodes"), int(View::FreeInodes));
+            }
+            if (volume.deletedRecords) {
+                ui->visibleEntries->addItem(tr("Deleted records by ID"), int(View::DeletedRecords));
             }
             ui->visibleEntries->setEnabled(true);
         }
@@ -553,12 +660,13 @@ void ForensicsWidget::showEvidenceItem(QTreeWidgetItem *item)
             details << QString() << volumeDetails.trimmed();
         }
     }
+    updateSearchControls();
     volumeProperties = details.join(QLatin1Char('\n'));
     directories.clear();
     showDirectory();
 }
 
-void ForensicsWidget::showDirectory()
+void ForensicsWidget::showDirectory(std::function<void()> listed)
 {
     const auto directory = directories.isEmpty() ? FilesystemEvidence::Entry() : directories.last();
     const auto &path = directory.path;
@@ -574,8 +682,9 @@ void ForensicsWidget::showDirectory()
     }
     const auto &source = sources.at(sourceIndex);
     bool readable;
-    const auto view = FilesystemEvidence::DirectoryView(ui->visibleEntries->currentData().toInt());
-    if (view == FilesystemEvidence::DirectoryView::FreeInodes) {
+    using View = FilesystemEvidence::DirectoryView;
+    auto view = View(ui->visibleEntries->currentData().toInt());
+    if (view == View::FreeInodes || (view == View::DeletedRecords && path.isEmpty())) {
         struct Listing
         {
             QList<FilesystemEvidence::Entry> entries;
@@ -585,22 +694,31 @@ void ForensicsWidget::showDirectory()
         const auto results = std::make_shared<Listing>();
         const int index = volumeIndex;
         startJob(
-            tr("Scanning free inodes…"),
+            view == View::FreeInodes ? tr("Scanning free inodes…") : tr("Scanning deleted records…"),
             [source, index, view, results](ForensicsTask &task) {
                 if (!task.cancelled()) {
                     results->entries = source->listDirectory(index, {}, &results->readable, view);
                 }
                 results->cancelled = task.cancelled();
             },
-            [this, results]() {
+            [this, results, listed = std::move(listed)]() {
                 if (!results->cancelled) {
                     populateDirectory(results->entries, results->readable);
+                    if (listed) {
+                        listed();
+                    }
                 }
             });
         return;
     }
+    if (view == View::DeletedRecords) {
+        view = View::Deleted;
+    }
     const auto entries = source->listDirectory(volumeIndex, path, &readable, view, directory.id);
     populateDirectory(entries, readable);
+    if (listed) {
+        listed();
+    }
 }
 
 void ForensicsWidget::populateDirectory(
@@ -632,6 +750,8 @@ void ForensicsWidget::populateDirectory(
 void ForensicsWidget::showEntry(QTreeWidgetItem *item)
 {
     fileOffset = 0;
+    activeVersion.reset();
+    ui->versions->clear();
     QString details = volumeProperties;
     if (item) {
         const auto entry = item->data(0, EntryRole).value<FilesystemEvidence::Entry>();
@@ -642,8 +762,169 @@ void ForensicsWidget::showEntry(QTreeWidgetItem *item)
         details = lines.join(QLatin1Char('\n'));
     }
     ui->properties->setPlainText(details);
+    updateVersionActions();
+    ui->versionStatus->setText(tr("Find retained versions of the selected file."));
     updateFilePreview();
     updateExtents();
+}
+
+void ForensicsWidget::updateVersionActions()
+{
+    const auto *item = ui->entries->currentItem();
+    const bool volume = volumeIndex >= 0
+                        && sources.at(sourceIndex)->volumes().at(volumeIndex).fileVersions;
+    const int tab = ui->inspector->indexOf(ui->versionPage);
+    if (tab >= 0) {
+        ui->inspector->setTabEnabled(tab, volume);
+    }
+    using Evidence = FilesystemEvidence;
+    const bool supported = volume && item
+                           && supportsVersions(
+                               sources.at(sourceIndex)->volumes().at(volumeIndex),
+                               item->data(0, EntryRole).value<Evidence::Entry>());
+    ui->findVersions->setEnabled(supported);
+    const auto *row = ui->versions->currentItem();
+    const auto version = row ? row->data(0, Qt::UserRole).value<Evidence::Version>()
+                             : Evidence::Version();
+    ui->previewVersion->setEnabled(version.canOpen());
+    ui->versionExtents->setEnabled(
+        version.canOpen() && sources.at(sourceIndex)->volumes().at(volumeIndex).fileExtents);
+    ui->exportVersion->setEnabled(version.canOpen());
+}
+
+void ForensicsWidget::findVersions()
+{
+    const auto *item = ui->entries->currentItem();
+    if (job || !item || volumeIndex < 0 || !ui->findVersions->isEnabled()) {
+        return;
+    }
+    using Evidence = FilesystemEvidence;
+    const auto entry = item->data(0, EntryRole).value<Evidence::Entry>();
+    const auto source = sources.at(sourceIndex);
+    const int index = volumeIndex;
+    const auto result = std::make_shared<Evidence::VersionList>();
+    ui->inspector->setCurrentWidget(ui->versionPage);
+    ui->versions->clear();
+    ui->versionStatus->setText(tr("Searching retained filesystem metadata…"));
+    startJob(
+        tr("Finding file versions…"),
+        [source, index, entry, result](ForensicsTask &task) {
+            *result = source->listVersions(index, entry, [&task](quint64, quint64) {
+                return !task.cancelled();
+            });
+        },
+        [this, result]() { showVersions(*result); });
+}
+
+void ForensicsWidget::showVersions(const FilesystemEvidence::VersionList &result)
+{
+    using Evidence = FilesystemEvidence;
+    for (const auto &version : result.versions) {
+        const QString missing = QStringLiteral("—");
+        const auto number = [&missing](quint64 value) {
+            return value == UT64_MAX ? missing : QString::number(value);
+        };
+        const auto entry = Evidence::versionEntry({}, version);
+        QStringList states;
+        if (entry.deleted) {
+            states.append(tr("Deleted"));
+        }
+        if (entry.inferredName) {
+            states.append(tr("Heuristic"));
+        }
+        if (entry.partial) {
+            states.append(tr("Incomplete"));
+        }
+        if (entry.conflict) {
+            states.append(tr("Allocation conflict"));
+        }
+        if (!version.canOpen()) {
+            states.append(tr("Metadata only"));
+        }
+        auto *row = new QTreeWidgetItem(
+            ui->versions,
+            {version.name.isEmpty() ? missing : version.name,
+             versionSource(version.source),
+             versionMatch(version.match),
+             number(version.transaction),
+             QLocale().toString(version.size),
+             states.join(QStringLiteral(" · "))});
+        QString details
+            = tr("Object ID  %1\nEntry ID  %2\nGeneration  %3")
+                  .arg(number(version.objectId), number(version.id), number(version.generation));
+        if (!version.mountOptions.isEmpty()) {
+            details += tr("\nMount options  %1").arg(version.mountOptions);
+        }
+        row->setToolTip(0, details);
+        row->setData(0, Qt::UserRole, QVariant::fromValue(version));
+    }
+    ui->versions->setCurrentItem(ui->versions->topLevelItem(0));
+    using Status = Evidence::WalkStatus;
+    QString status = tr("%n version(s)", nullptr, int(result.versions.size()));
+    if (result.limited) {
+        status += tr(" · Result limit reached");
+    } else if (result.status == Status::Stopped) {
+        status += tr(" · Search cancelled");
+    } else if (result.status == Status::Partial || result.status == Status::Error) {
+        status += tr(" · Search incomplete");
+    } else if (result.status == Status::Unsupported) {
+        status = tr("This volume does not provide versions for the selected file.");
+    }
+    ui->versionStatus->setText(status);
+}
+
+void ForensicsWidget::inspectVersion(QWidget *tab)
+{
+    const auto *row = ui->versions->currentItem();
+    const auto *item = ui->entries->currentItem();
+    if (job || !row || !item) {
+        return;
+    }
+    using Evidence = FilesystemEvidence;
+    const auto version = row->data(0, Qt::UserRole).value<Evidence::Version>();
+    if (!version.canOpen()) {
+        return;
+    }
+    activeVersion
+        = Evidence::versionEntry(item->data(0, EntryRole).value<Evidence::Entry>(), version);
+    fileOffset = 0;
+    QString description
+        = tr("%1 · %2 · %3")
+              .arg(activeVersion->name, versionSource(version.source), versionMatch(version.match));
+    if (version.transaction != UT64_MAX) {
+        description += tr(" · Transaction %1").arg(QString::number(version.transaction));
+    }
+    ui->versionDescription->setText(description);
+    ui->inspector->setCurrentWidget(tab);
+}
+
+void ForensicsWidget::exportFileVersion()
+{
+    const auto *row = ui->versions->currentItem();
+    const auto *item = ui->entries->currentItem();
+    if (job || !row || !item) {
+        return;
+    }
+    using Evidence = FilesystemEvidence;
+    const auto version = row->data(0, Qt::UserRole).value<Evidence::Version>();
+    if (version.canOpen()) {
+        exportEntries(
+            {Evidence::versionEntry(item->data(0, EntryRole).value<Evidence::Entry>(), version)},
+            Evidence::MappingMethod::Retained);
+    }
+}
+
+void ForensicsWidget::showNamedStreams()
+{
+    const auto *item = ui->entries->currentItem();
+    if (job || !item || volumeIndex < 0) {
+        return;
+    }
+    const auto &volume = sources.at(sourceIndex)->volumes().at(volumeIndex);
+    directories.append(namedStreamsDirectory(
+        item->data(0, EntryRole).value<FilesystemEvidence::Entry>(),
+        volume.filesystem == QLatin1String("ntfs")));
+    showDirectory();
 }
 
 QList<QPair<QString, QString>> ForensicsWidget::entryProperties(
@@ -651,9 +932,12 @@ QList<QPair<QString, QString>> ForensicsWidget::entryProperties(
 {
     const auto &source = sources.at(sourceIndex);
     const auto &volume = source->volumes().at(volumeIndex);
+    using View = FilesystemEvidence::DirectoryView;
+    const auto view = View(ui->visibleEntries->currentData().toInt());
+    const bool recordView = view == View::FreeInodes || view == View::DeletedRecords;
     QList<QPair<QString, QString>> properties{
         {tr("Name"), entry.name},
-        {tr("Path"), QString::fromUtf8(entry.path)},
+        {recordView ? tr("Path in record view") : tr("Path"), QString::fromUtf8(entry.path)},
         {tr("Type"), entryTypeName(entry.type)},
         {tr("Size"), byteCount(entry.size)},
         {tr("Image"), source->path()},
@@ -731,6 +1015,7 @@ void ForensicsWidget::updateFilePreview()
     const bool image = tab == ui->imageHex;
     const bool hex = image || tab == ui->fileHex;
     const bool content = hex || tab == ui->fileText;
+    ui->versionBanner->setVisible(activeVersion && !image && (content || tab == ui->extentPage));
     ui->filePaging->setVisible(content);
     if (!content) {
         return;
@@ -747,8 +1032,9 @@ void ForensicsWidget::updateFilePreview()
     ui->bookmarkOffset->setVisible(image);
     ui->bookmarkOffset->setEnabled(false);
     auto *item = ui->entries->currentItem();
-    const auto entry = item ? item->data(0, EntryRole).value<FilesystemEvidence::Entry>()
-                            : FilesystemEvidence::Entry();
+    const auto entry = activeVersion && !image ? *activeVersion
+                       : item ? item->data(0, EntryRole).value<FilesystemEvidence::Entry>()
+                              : FilesystemEvidence::Entry();
     const bool hasFile = image ? sourceIndex >= 0 : item && !entry.directory;
     ui->fileOffset->setEnabled(hasFile);
     if (!hasFile) {
@@ -758,13 +1044,13 @@ void ForensicsWidget::updateFilePreview()
         return;
     }
     const auto &source = sources.at(sourceIndex);
-    if (!image && entry.deleted && R2_ABIVERSION >= 188) {
+    if (!image && (entry.version || (entry.deleted && R2_ABIVERSION >= 188))) {
         const auto page = std::make_shared<FilesystemEvidence::FilePage>();
         const auto ready = std::make_shared<bool>(false);
         const int index = volumeIndex;
         ui->filePageStatus->setText(tr("Checking readable file bytes…"));
         startJob(
-            tr("Reading deleted file…"),
+            entry.version ? tr("Reading file version…") : tr("Reading deleted file…"),
             [source, index, entry, offset, page, ready](ForensicsTask &task) {
                 if (!task.cancelled()) {
                     *page = source->readFile(index, entry, offset, PageBytes);
@@ -841,24 +1127,43 @@ void ForensicsWidget::updateExtents()
         ui->extentStatus->setText(tr("Select an entry to inspect its extents."));
         return;
     }
-    const auto entry = item->data(0, EntryRole).value<FilesystemEvidence::Entry>();
     using Evidence = FilesystemEvidence;
-    const auto mapping = sources.at(sourceIndex)
-                             ->fileMapping(volumeIndex, entry, Evidence::MappingMethod::Metadata);
-    displayExtents(mapping, entry.deleted, false);
+    const auto entry = activeVersion ? *activeVersion
+                                     : item->data(0, EntryRole).value<Evidence::Entry>();
+    const auto source = sources.at(sourceIndex);
+    if (entry.version) {
+        const auto mapping = std::make_shared<Evidence::Mapping>();
+        const int index = volumeIndex;
+        ui->extentStatus->setText(tr("Mapping file version…"));
+        startJob(
+            tr("Mapping file version…"),
+            [source, index, entry, mapping](ForensicsTask &task) {
+                if (!task.cancelled()) {
+                    *mapping = source->fileMapping(
+                        index, entry, Evidence::MappingMethod::Retained, [&task](quint64, quint64) {
+                            return !task.cancelled();
+                        });
+                }
+            },
+            [this, mapping]() { displayExtents(*mapping, false, false); });
+    } else {
+        const auto mapping
+            = source->fileMapping(volumeIndex, entry, Evidence::MappingMethod::Metadata);
+        displayExtents(mapping, entry.deleted, false);
+    }
 }
 
 void ForensicsWidget::displayExtents(
-    const FilesystemEvidence::Mapping &mapping, bool deleted, bool recovery)
+    const FilesystemEvidence::Mapping &mapping, bool deleted, bool recovery, bool salvage)
 {
     using Status = FilesystemEvidence::WalkStatus;
     ui->extents->clear();
     quint64 readable = 0;
     for (const auto &range : mapping.ranges) {
-        if (range.length <= UT64_MAX - readable) {
+        const bool physical = range.physical != UT64_MAX;
+        if ((!salvage || physical) && range.length <= UT64_MAX - readable) {
             readable += range.length;
         }
-        const bool physical = range.physical != UT64_MAX;
         auto *row = new QTreeWidgetItem(
             ui->extents,
             {RAddressString(range.logical),
@@ -872,8 +1177,9 @@ void ForensicsWidget::displayExtents(
     if (mapping.status == Status::Unsupported) {
         ui->extentStatus->setText(tr("This volume does not provide file extents."));
     } else if (recovery) {
-        QString summary
-            = tr("%1 readable of %2").arg(byteCount(readable), byteCount(mapping.declaredBytes));
+        QString summary = (salvage ? tr("%1 mapped of %2 · Gaps may remain")
+                                   : tr("%1 readable of %2"))
+                              .arg(byteCount(readable), byteCount(mapping.declaredBytes));
         if (mapping.heuristic) {
             summary += tr(" · Heuristic");
         }
@@ -886,7 +1192,7 @@ void ForensicsWidget::displayExtents(
         ui->extentStatus->setText(summary);
     } else if (deleted) {
         ui->extentStatus->setText(tr("Deleted metadata can point to reused image ranges."));
-    } else if (mapping.status != Status::Complete) {
+    } else if (mapping.status != Status::Complete || mapping.partial) {
         ui->extentStatus->setText(tr("The file extent map is incomplete."));
     } else {
         ui->extentStatus->setText(tr("Activate an extent to open its image bytes."));
@@ -916,12 +1222,14 @@ void ForensicsWidget::checkRecovery(FilesystemEvidence::MappingMethod method)
                 *ready = !task.cancelled();
             }
         },
-        [this, result, ready]() {
+        [this, result, ready, method]() {
             if (*ready) {
                 const QSignalBlocker blockTabSignals(ui->inspector);
+                activeVersion.reset();
                 ui->inspector->setCurrentWidget(ui->extentPage);
                 updateFilePreview();
-                displayExtents(*result, true, true);
+                displayExtents(
+                    *result, true, true, method == FilesystemEvidence::MappingMethod::Salvage);
             }
         });
 }
@@ -952,6 +1260,7 @@ void ForensicsWidget::startJob(
     job = QSharedPointer<ForensicsTask>::create(title, std::move(work));
     ui->workspace->setEnabled(false);
     ui->filePaging->setEnabled(false);
+    ui->versionBanner->setEnabled(false);
     ui->openImage->setEnabled(false);
     ui->up->setEnabled(false);
     ui->visibleEntries->setEnabled(false);
@@ -978,6 +1287,7 @@ void ForensicsWidget::startJob(
         job.clear();
         ui->workspace->setEnabled(true);
         ui->filePaging->setEnabled(true);
+        ui->versionBanner->setEnabled(true);
         ui->openImage->setEnabled(true);
         ui->up->setEnabled(!directories.isEmpty());
         ui->visibleEntries->setEnabled(ui->visibleEntries->count() > 1);
@@ -998,7 +1308,12 @@ void ForensicsWidget::startJob(
 
 void ForensicsWidget::exportSelected(FilesystemEvidence::MappingMethod method)
 {
-    const auto entries = selectedFiles();
+    exportEntries(selectedFiles(), method);
+}
+
+void ForensicsWidget::exportEntries(
+    const QList<FilesystemEvidence::Entry> &entries, FilesystemEvidence::MappingMethod method)
+{
     if (job || entries.isEmpty()) {
         return;
     }
@@ -1008,12 +1323,16 @@ void ForensicsWidget::exportSelected(FilesystemEvidence::MappingMethod method)
     }
     const auto source = sources.at(sourceIndex);
     const int index = volumeIndex;
+    using View = FilesystemEvidence::DirectoryView;
+    const auto view = View(ui->visibleEntries->currentData().toInt());
+    const bool recordView = view == View::FreeInodes || view == View::DeletedRecords;
     const QString sourceHash = QString::fromLatin1(verifiedHash(source->path()));
     auto summary = std::make_shared<QString>();
     const auto receipt = std::make_shared<QJsonObject>();
     startJob(
         tr("Exporting files…"),
-        [source, index, entries, method, folder, sourceHash, summary, receipt](ForensicsTask &task) {
+        [source, index, entries, method, folder, recordView, sourceHash, summary, receipt](
+            ForensicsTask &task) {
             const QDir directory(folder);
             QJsonArray results;
             int saved = 0;
@@ -1055,23 +1374,43 @@ void ForensicsWidget::exportSelected(FilesystemEvidence::MappingMethod method)
                 } else {
                     transfer.error = output.errorString();
                 }
-                results.append(
-                    QJsonObject{
-                        {"path", QString::fromUtf8(entry.path)},
-                        {"entryId", entry.id == UT64_MAX ? QString() : QString::number(entry.id)},
-                        {"declaredBytes", QString::number(transfer.declaredBytes)},
-                        {"exportedBytes",
-                         QString::number(path.isEmpty() ? 0 : transfer.writtenBytes)},
-                        {"sha256",
-                         path.isEmpty() ? QString() : QString::fromLatin1(transfer.sha256)},
-                        {"output", path},
-                        {"deleted", entry.deleted},
-                        {"complete", transfer.complete && !path.isEmpty()},
-                        {"heuristic", transfer.heuristic},
-                        {"conflict", transfer.conflict},
-                        {"cancelled", transfer.cancelled},
-                        {"error", transfer.error},
-                    });
+                QJsonObject result{
+                    {recordView ? "recordViewPath" : "path", QString::fromUtf8(entry.path)},
+                    {"entryId", entry.id == UT64_MAX ? QString() : QString::number(entry.id)},
+                    {"declaredBytes", QString::number(transfer.declaredBytes)},
+                    {"exportedBytes", QString::number(path.isEmpty() ? 0 : transfer.writtenBytes)},
+                    {"sha256", path.isEmpty() ? QString() : QString::fromLatin1(transfer.sha256)},
+                    {"output", path},
+                    {"deleted", entry.deleted},
+                    {"complete", transfer.complete && !path.isEmpty()},
+                    {"heuristic", transfer.heuristic},
+                    {"conflict", transfer.conflict},
+                    {"cancelled", transfer.cancelled},
+                    {"error", transfer.error},
+                };
+                if (entry.version) {
+                    const auto &version = *entry.version;
+                    const auto number = [](quint64 value) {
+                        return value == UT64_MAX ? QString() : QString::number(value);
+                    };
+                    using Match = FilesystemEvidence::Version::Match;
+                    result.insert(
+                        "version",
+                        QJsonObject{
+                            {"source", version.source},
+                            {"recordedName", version.name},
+                            {"objectId", number(version.objectId)},
+                            {"generation", number(version.generation)},
+                            {"transaction", number(version.transaction)},
+                            {"mountOptions", version.mountOptions},
+                            {"flags", int(version.flags)},
+                            {"match",
+                             version.match == Match::Identity ? "identity"
+                             : version.match == Match::Path   ? "path_only"
+                                                              : "object_id"},
+                        });
+                }
+                results.append(result);
             }
             const auto &volume = source->volumes().at(index);
             const bool heuristic = method == FilesystemEvidence::MappingMethod::Contiguous;
@@ -1081,7 +1420,10 @@ void ForensicsWidget::exportSelected(FilesystemEvidence::MappingMethod method)
                 {"imageSize", QString::number(source->size())},
                 {"volumeOffset", QString::number(volume.start)},
                 {"filesystem", volume.filesystem},
-                {"method", heuristic ? "contiguous estimate" : "retained mapping"},
+                {"method",
+                 entries.first().version ? "file version"
+                 : heuristic             ? "contiguous estimate"
+                                         : "retained mapping"},
                 {"exportedAt", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
                 {"cancelled", task.cancelled()},
                 {"files", results},
@@ -1261,9 +1603,10 @@ void ForensicsWidget::showSearchResults(const FilesystemEvidence::SearchResult &
     ui->searchResults->clear();
     for (const auto &hit : result.hits) {
         const bool address = hit.offset != UT64_MAX;
-        const QString scope = address       ? (hit.flags & Evidence::Orphan ? tr("Orphan space")
-                                               : hit.flags & Evidence::Free ? tr("Free space")
-                                                                            : tr("Volume"))
+        const QString scope = address ? (hit.flags & Evidence::Unwritten ? tr("Unwritten extent")
+                                         : hit.flags & Evidence::Orphan  ? tr("Orphan space")
+                                         : hit.flags & Evidence::Free    ? tr("Free space")
+                                                                         : tr("Volume"))
                               : hit.deleted ? tr("Deleted claim")
                                             : tr("Live entry");
         auto *row = new QTreeWidgetItem(
@@ -1308,20 +1651,37 @@ void ForensicsWidget::openSearchPath(const FilesystemEvidence::SearchHit &hit, q
     const auto &source = sources.at(sourceIndex);
     QList<Evidence::Entry> parents;
     const auto parts = hit.path.mid(1).split('/');
+    const auto &volume = source->volumes().at(volumeIndex);
     Evidence::Entry parent;
     for (int i = 0; i + 1 < parts.size(); ++i) {
+        if (volume.namedStreams && parts.at(i) == "..namedfork") {
+            parent = namedStreamsDirectory(parent, volume.filesystem == QLatin1String("ntfs"));
+            parents.append(parent);
+            continue;
+        }
         const QByteArray path = parent.path + '/' + parts.at(i);
+        const bool forkOwner = volume.namedStreams && parts.at(i + 1) == "..namedfork";
         const auto entries
             = source->listDirectory(volumeIndex, parent.path, nullptr, view, parent.id);
-        const auto it
-            = std::find_if(entries.cbegin(), entries.cend(), [&path](const Evidence::Entry &entry) {
-                  return entry.directory && entry.path == path;
-              });
+        const auto matches = [&path, forkOwner](const Evidence::Entry &entry) {
+            return (entry.directory || forkOwner) && entry.path == path;
+        };
+        auto it = entries.cend();
+        if (forkOwner && hit.deleted) {
+            it = std::find_if(entries.cbegin(), entries.cend(), [&](const Evidence::Entry &entry) {
+                return entry.deleted && matches(entry);
+            });
+        }
+        if (it == entries.cend()) {
+            it = std::find_if(entries.cbegin(), entries.cend(), matches);
+        }
         if (it == entries.cend()) {
             ui->searchStatus->setText(tr("Cannot open the result’s parent directory."));
             return;
         }
-        parents.append(*it);
+        if (!forkOwner) {
+            parents.append(*it);
+        }
         parent = *it;
     }
     const QSignalBlocker blockViewSignals(ui->visibleEntries);
@@ -1341,6 +1701,43 @@ void ForensicsWidget::openSearchPath(const FilesystemEvidence::SearchHit &hit, q
             break;
         }
     }
+}
+
+void ForensicsWidget::openRecordBookmark(
+    FilesystemEvidence::DirectoryView view, quint64 id, quint64 owner)
+{
+    const int choice = ui->visibleEntries->findData(int(view));
+    if (choice < 0 || id == UT64_MAX) {
+        ui->caseStatus->setText(tr("The bookmarked filesystem record is unavailable."));
+        return;
+    }
+    const QSignalBlocker blockViewSignals(ui->visibleEntries);
+    ui->visibleEntries->setCurrentIndex(choice);
+    ui->filter->clear();
+    directories.clear();
+    ui->inspector->setCurrentWidget(ui->properties);
+    showDirectory([this, id, owner]() {
+        if (owner != UT64_MAX && selectRecord(owner)) {
+            showNamedStreams();
+        }
+        if (!selectRecord(id)) {
+            ui->caseStatus->setText(tr("The bookmarked filesystem record is unavailable."));
+        }
+    });
+}
+
+bool ForensicsWidget::selectRecord(quint64 id)
+{
+    for (int i = 0; i < ui->entries->topLevelItemCount(); ++i) {
+        auto *row = ui->entries->topLevelItem(i);
+        if (row->data(0, EntryRole).value<FilesystemEvidence::Entry>().id == id) {
+            ui->entries->setCurrentItem(row);
+            ui->entries->scrollToItem(row);
+            ui->entries->setFocus();
+            return true;
+        }
+    }
+    return false;
 }
 
 void ForensicsWidget::exportSearchHit(bool recoverPng)

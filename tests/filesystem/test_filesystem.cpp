@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <QBuffer>
 #include <QCryptographicHash>
+#include <QDir>
 #include <QDrag>
 #include <QDragEnterEvent>
 #include <QFile>
@@ -27,6 +28,29 @@ class FilesystemTest : public QObject
 {
     Q_OBJECT
     QTemporaryDir temporary;
+
+    QString unpackRadareFixture(const QString &relative)
+    {
+        QString fixtures = qEnvironmentVariable("IAITO_TEST_RADARE2_FS");
+        if (fixtures.isEmpty()) {
+            fixtures = QFINDTESTDATA("../../../radare2/test/bins/fs");
+        }
+        const auto gzip = QStandardPaths::findExecutable("gzip");
+        const auto input = QDir(fixtures).filePath(relative);
+        if (fixtures.isEmpty() || gzip.isEmpty() || !QFileInfo::exists(input)) {
+            return {};
+        }
+        const auto output = temporary.filePath(QFileInfo(input).completeBaseName());
+        QProcess process;
+        process.setStandardOutputFile(output);
+        process.start(gzip, {"-dc", input});
+        if (!process.waitForFinished() || process.exitStatus() != QProcess::NormalExit
+            || process.exitCode() != 0) {
+            qWarning() << process.errorString() << process.readAllStandardError();
+            return {};
+        }
+        return output;
+    }
 
     void addReference(quint64 address, const QString &file, int line)
     {
@@ -624,6 +648,186 @@ private:
     }
 
 private slots:
+    void historicalVersions()
+    {
+#if R2_ABIVERSION < 197
+        QSKIP("The linked radare2 predates reopenable filesystem versions.");
+#else
+        const auto path = unpackRadareFixture("ext-journal/ext4-versions.img.gz");
+        if (path.isEmpty()) {
+            QSKIP("The radare2 ext4 version fixture and gzip are required.");
+        }
+        using Evidence = FilesystemEvidence;
+        QString error;
+        const auto source = Core()->openFilesystemEvidence(path, &error);
+        QVERIFY2(source, qPrintable(error));
+        QVERIFY(source->volumes().first().fileVersions);
+        const auto entries = source->listDirectory(0, {}, nullptr);
+        const auto live = std::find_if(entries.cbegin(), entries.cend(), [](const auto &entry) {
+            return entry.name == QStringLiteral("live");
+        });
+        QVERIFY(live != entries.cend());
+        const auto result = source->listVersions(0, *live);
+        QCOMPARE(result.status, Evidence::WalkStatus::Complete);
+        const auto old
+            = std::find_if(result.versions.cbegin(), result.versions.cend(), [](const auto &version) {
+                  return version.transaction == 201;
+              });
+        QVERIFY(old != result.versions.cend());
+        QVERIFY(old->canOpen());
+        QCOMPARE(old->match, Evidence::Version::Match::Identity);
+        const auto historical = Evidence::versionEntry(*live, *old);
+        QCOMPARE(source->readFile(0, historical, 0, 100).bytes, QByteArray("version1\n"));
+        const auto mapping = source->fileMapping(0, historical, Evidence::MappingMethod::Retained);
+        QCOMPARE(mapping.status, Evidence::WalkStatus::Complete);
+        QVERIFY(!mapping.ranges.isEmpty());
+        QBuffer output;
+        QVERIFY(output.open(QIODevice::WriteOnly));
+        const auto transfer
+            = source->exportFile(0, historical, Evidence::MappingMethod::Retained, output);
+        QVERIFY2(transfer.complete, qPrintable(transfer.error));
+        QCOMPARE(output.data(), QByteArray("version1\n"));
+        const auto anotherSource = Core()->openFilesystemEvidence(path, &error);
+        QVERIFY2(anotherSource, qPrintable(error));
+        QVERIFY(!anotherSource->readFile(0, historical, 0, 100).opened);
+        const auto cancelled = source->listVersions(0, *live, [](quint64, quint64) {
+            return false;
+        });
+        QCOMPARE(cancelled.status, Evidence::WalkStatus::Stopped);
+        QVERIFY(cancelled.versions.isEmpty());
+
+        ForensicsWidget widget(nullptr);
+        QVERIFY2(widget.addImage(path, &error), qPrintable(error));
+        auto *browser = widget.findChild<QTreeWidget *>("entries");
+        const auto liveRows = browser->findItems("live", Qt::MatchExactly);
+        QCOMPARE(liveRows.size(), 1);
+        browser->setCurrentItem(liveRows.first());
+        auto *tabs = widget.findChild<QTabWidget *>("inspector");
+        tabs->setCurrentWidget(widget.findChild<QWidget *>("versionPage"));
+        widget.findChild<QPushButton *>("findVersions")->click();
+        auto *versions = widget.findChild<QTreeWidget *>("versions");
+        QTRY_COMPARE(versions->topLevelItemCount(), result.versions.size());
+        const auto tx = versions->findItems("201", Qt::MatchExactly, 3);
+        QCOMPARE(tx.size(), 1);
+        versions->setCurrentItem(tx.first());
+        widget.findChild<QPushButton *>("previewVersion")->click();
+        auto *hex = widget.findChild<QPlainTextEdit *>("fileHex");
+        QTRY_VERIFY(hex->toPlainText().contains("version1"));
+        widget.findChild<QPushButton *>("returnToEntry")->click();
+        QCOMPARE(tabs->currentWidget(), hex);
+        QVERIFY(hex->toPlainText().contains("version3"));
+#endif
+    }
+
+    void hfsJournalVersionsById()
+    {
+#if R2_ABIVERSION < 197
+        QSKIP("The linked radare2 predates reopenable filesystem versions.");
+#else
+        const auto path = unpackRadareFixture("hfsplus-forensic/journal.img.gz");
+        if (path.isEmpty()) {
+            QSKIP("The radare2 HFS+ journal fixture and gzip are required.");
+        }
+        using Evidence = FilesystemEvidence;
+        QString error;
+        const auto source = Core()->openFilesystemEvidence(path, &error);
+        QVERIFY2(source, qPrintable(error));
+        const auto records
+            = source->listDirectory(0, {}, nullptr, Evidence::DirectoryView::DeletedRecords);
+        const auto entry = std::find_if(records.cbegin(), records.cend(), [](const auto &record) {
+            return record.id == 0xc000000000000003ULL;
+        });
+        QVERIFY(entry != records.cend());
+        const auto result = source->listVersions(0, *entry);
+        const auto old
+            = std::find_if(result.versions.cbegin(), result.versions.cend(), [](const auto &version) {
+                  return version.transaction == 9216;
+              });
+        QVERIFY(old != result.versions.cend());
+        QVERIFY(old->canOpen());
+        QCOMPARE(old->match, Evidence::Version::Match::Object);
+        const auto historical = Evidence::versionEntry(*entry, *old);
+        QCOMPARE(source->readFile(0, historical, 0, 100).bytes, QByteArray("child\n"));
+#endif
+    }
+
+    void unwrittenAndNamedStreams()
+    {
+#if R2_ABIVERSION < 192
+        QSKIP("The linked radare2 predates these filesystem forensic features.");
+#else
+        const auto ext = unpackRadareFixture("ext4-unwritten/unwritten.img.gz");
+        const auto hfs = unpackRadareFixture("hfs-forensic/hfs.img.gz");
+        const auto ntfs = unpackRadareFixture("ntfs-forensic/recovery.img.gz");
+        if (ext.isEmpty() || hfs.isEmpty() || ntfs.isEmpty()) {
+            QSKIP("The radare2 filesystem fixtures and gzip are required.");
+        }
+        using Evidence = FilesystemEvidence;
+        QString error;
+        const auto extSource = Core()->openFilesystemEvidence(ext, &error);
+        QVERIFY2(extSource, qPrintable(error));
+        QVERIFY(extSource->volumes().first().unwrittenRanges);
+        const auto result
+            = extSource
+                  ->search(0, Evidence::SearchKind::Text, Evidence::Unwritten, "Stale secret", {});
+        QCOMPARE(result.status, Evidence::WalkStatus::Complete);
+        QVERIFY(!result.hits.isEmpty());
+        QCOMPARE(result.hits.first().offset, quint64(0x4800));
+        QVERIFY(result.hits.first().flags & Evidence::Unwritten);
+
+        const auto hfsSource = Core()->openFilesystemEvidence(hfs, &error);
+        QVERIFY2(hfsSource, qPrintable(error));
+        QVERIFY(hfsSource->volumes().first().namedStreams);
+        QVERIFY(hfsSource->volumes().first().allocationRanges);
+        const auto forks = hfsSource->listDirectory(
+            0, "/live.txt/..namedfork", nullptr, Evidence::DirectoryView::Live, 20);
+        const auto slack = std::find_if(forks.cbegin(), forks.cend(), [](const auto &fork) {
+            return fork.name == QStringLiteral("data-slack");
+        });
+        QVERIFY(slack != forks.cend());
+        QVERIFY(slack->namedStream);
+        const auto mapping = hfsSource->fileMapping(0, *slack, Evidence::MappingMethod::Metadata);
+        QCOMPARE(mapping.status, Evidence::WalkStatus::Complete);
+        QVERIFY(!mapping.ranges.isEmpty());
+        QCOMPARE(mapping.ranges.first().physical, quint64(0xaa0e));
+        QCOMPARE(hfsSource->readFile(0, *slack, 0, 1024).bytes.size(), 1010);
+
+        QFile bitmap(ntfs);
+        QVERIFY(bitmap.open(QIODevice::ReadWrite));
+        QVERIFY(bitmap.seek(0x106b67));
+        char bits;
+        QVERIFY(bitmap.getChar(&bits));
+        QVERIFY(bitmap.seek(0x106b67));
+        QVERIFY(bitmap.putChar(char(bits | 0x80)));
+        bitmap.close();
+        const auto ntfsSource = Core()->openFilesystemEvidence(ntfs, &error);
+        QVERIFY2(ntfsSource, qPrintable(error));
+        QVERIFY(ntfsSource->volumes().first().deletedRecords);
+        bool readable = false;
+        const auto records
+            = ntfsSource->listDirectory(0, {}, &readable, Evidence::DirectoryView::DeletedRecords);
+        QVERIFY(readable);
+        QVERIFY(!records.isEmpty());
+        QVERIFY(std::all_of(records.cbegin(), records.cend(), [](const auto &entry) {
+            return entry.deleted && entry.id != UT64_MAX;
+        }));
+        const auto deleted = std::find_if(records.cbegin(), records.cend(), [](const auto &entry) {
+            return entry.id == 65;
+        });
+        QVERIFY(deleted != records.cend());
+        const auto prefix = ntfsSource->fileMapping(0, *deleted, Evidence::MappingMethod::Retained);
+        const auto salvage = ntfsSource->fileMapping(0, *deleted, Evidence::MappingMethod::Salvage);
+        QVERIFY(salvage.conflict && salvage.partial);
+        QVERIFY(salvage.ranges.size() > prefix.ranges.size());
+        QVERIFY(std::any_of(salvage.ranges.cbegin(), salvage.ranges.cend(), [](const auto &range) {
+            return range.physical == 0x168000;
+        }));
+        QVERIFY(std::none_of(salvage.ranges.cbegin(), salvage.ranges.cend(), [](const auto &range) {
+            return range.physical <= 0x167e00 && 0x167e00 - range.physical < range.length;
+        }));
+#endif
+    }
+
     void classicExtEvidence()
     {
 #if R2_ABIVERSION < 189

@@ -138,6 +138,14 @@ void ForensicsWidget::bookmarkEntry()
         {"deleted", entry.deleted},
         {"method", entry.deleted ? "deleted metadata" : "live path"},
     };
+    using View = FilesystemEvidence::DirectoryView;
+    const auto view = View(ui->visibleEntries->currentData().toInt());
+    if (view == View::FreeInodes || view == View::DeletedRecords) {
+        bookmark.insert("recordView", view == View::FreeInodes ? "freeInodes" : "deletedRecords");
+        if (entry.namedStream && !directories.isEmpty() && directories.last().id != UT64_MAX) {
+            bookmark.insert("streamOwnerId", QString::number(directories.last().id));
+        }
+    }
     addBookmark(bookmark);
 }
 
@@ -271,7 +279,18 @@ void ForensicsWidget::activateBookmark(QTreeWidgetItem *item)
             hit.deleted = bookmark["deleted"].toBool();
             bool hasId;
             const quint64 id = bookmark["entryId"].toString().toULongLong(&hasId);
-            openSearchPath(hit, hasId ? id : UT64_MAX);
+            const auto view = bookmark["recordView"].toString();
+            if (view == QLatin1String("freeInodes") || view == QLatin1String("deletedRecords")) {
+                using View = FilesystemEvidence::DirectoryView;
+                bool hasOwner;
+                const quint64 owner = bookmark["streamOwnerId"].toString().toULongLong(&hasOwner);
+                openRecordBookmark(
+                    view == QLatin1String("freeInodes") ? View::FreeInodes : View::DeletedRecords,
+                    hasId ? id : UT64_MAX,
+                    hasOwner ? owner : UT64_MAX);
+            } else {
+                openSearchPath(hit, hasId ? id : UT64_MAX);
+            }
         } else {
             goToImageOffset(bookmark["offset"].toString().toULongLong());
         }

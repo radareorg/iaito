@@ -5,6 +5,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <QList>
 #include <QMetaType>
 
@@ -14,9 +15,9 @@ class QIODevice;
 class FilesystemEvidence
 {
 public:
-    enum class DirectoryView { Live, All, Deleted, FreeInodes };
-    enum class MappingMethod { Metadata, Retained, Contiguous };
-    enum class WalkStatus { Unsupported, Error, Stopped, Complete };
+    enum class DirectoryView { Live, All, Deleted, FreeInodes, DeletedRecords };
+    enum class MappingMethod { Metadata, Retained, Contiguous, Salvage };
+    enum class WalkStatus { Unsupported, Error, Stopped, Partial, Complete };
     enum class SearchKind { Name, Text, Hex, Signature };
     enum RangeFlag {
         Free = 1,
@@ -55,8 +56,51 @@ public:
         quint64 start;
         quint64 length;
         bool deletedEntries = false;
+        bool fileExtents = false;
+        bool allocationRanges = false;
+        bool unwrittenRanges = false;
+        bool deletedRecords = false;
+        bool namedStreams = false;
+        bool fileVersions = false;
         quint32 bank = 0;
         bool mountedInSession = false;
+    };
+
+    struct Version
+    {
+        enum class Match { Identity, Object, Path };
+
+        QString source;
+        QString name;
+        QString mountOptions;
+        quint64 id = UT64_MAX;
+        quint64 objectId = UT64_MAX;
+        quint64 generation = UT64_MAX;
+        quint64 transaction = UT64_MAX;
+        quint64 size = 0;
+        quint32 flags = 0;
+        Match match = Match::Object;
+        bool canOpen() const
+        {
+#if R2_ABIVERSION >= 197
+            return ref.mount_id != 0;
+#else
+            return false;
+#endif
+        }
+
+    private:
+        friend class FilesystemEvidence;
+#if R2_ABIVERSION >= 197
+        RFSVersionRef ref{};
+#endif
+    };
+
+    struct VersionList
+    {
+        QList<Version> versions;
+        WalkStatus status = WalkStatus::Unsupported;
+        bool limited = false;
     };
 
     struct Entry
@@ -76,6 +120,8 @@ public:
         bool inferredName = false;
         bool conflict = false;
         bool partial = false;
+        bool namedStream = false;
+        std::optional<Version> version;
     };
 
     struct FilePage
@@ -132,6 +178,8 @@ public:
         bool *readable,
         DirectoryView view = DirectoryView::Live,
         quint64 directoryId = UT64_MAX) const;
+    VersionList listVersions(int index, const Entry &entry, const Progress &progress = {}) const;
+    static Entry versionEntry(const Entry &entry, const Version &version);
     FilePage readFile(int index, const Entry &entry, quint64 offset, int limit) const;
     FilePage readImage(quint64 offset, int limit) const;
     QByteArray imageSha256(const Progress &progress = {}) const;
@@ -185,3 +233,4 @@ private:
 
 Q_DECLARE_METATYPE(FilesystemEvidence::Entry)
 Q_DECLARE_METATYPE(FilesystemEvidence::SearchHit)
+Q_DECLARE_METATYPE(FilesystemEvidence::Version)

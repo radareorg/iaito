@@ -42,12 +42,18 @@ private:
     void refreshSessionImage();
     QTreeWidgetItem *addSource(const std::shared_ptr<FilesystemEvidence> &source);
     void showEvidenceItem(QTreeWidgetItem *item);
-    void showDirectory();
+    void showDirectory(std::function<void()> listed = {});
     void populateDirectory(const QList<FilesystemEvidence::Entry> &entries, bool readable);
     void showEntry(QTreeWidgetItem *item);
     QList<QPair<QString, QString>> entryProperties(const FilesystemEvidence::Entry &entry) const;
     void showEntryProperties(const QString &name, const QList<QPair<QString, QString>> &properties);
     void updateFilePreview();
+    void updateVersionActions();
+    void findVersions();
+    void showVersions(const FilesystemEvidence::VersionList &result);
+    void inspectVersion(QWidget *tab);
+    void exportFileVersion();
+    void showNamedStreams();
     void displayFilePage(
         QPlainTextEdit *view,
         const FilesystemEvidence::FilePage &page,
@@ -55,9 +61,15 @@ private:
         bool image,
         bool hex);
     void updateExtents();
-    void displayExtents(const FilesystemEvidence::Mapping &mapping, bool deleted, bool recovery);
+    void displayExtents(
+        const FilesystemEvidence::Mapping &mapping,
+        bool deleted,
+        bool recovery,
+        bool salvage = false);
     void checkRecovery(FilesystemEvidence::MappingMethod method);
     void exportSelected(FilesystemEvidence::MappingMethod method);
+    void exportEntries(
+        const QList<FilesystemEvidence::Entry> &entries, FilesystemEvidence::MappingMethod method);
     void dragSelectedFiles();
     void startJob(const QString &title, ForensicsTask::Action work, std::function<void()> done);
     QList<FilesystemEvidence::Entry> selectedFiles() const;
@@ -69,6 +81,8 @@ private:
     void activateSearchHit(QTreeWidgetItem *item);
     void exportSearchHit(bool recoverPng);
     void openSearchPath(const FilesystemEvidence::SearchHit &hit, quint64 id = UT64_MAX);
+    void openRecordBookmark(FilesystemEvidence::DirectoryView view, quint64 id, quint64 owner);
+    bool selectRecord(quint64 id);
     void bookmarkEntry();
     void bookmarkRange();
     void addBookmark(QJsonObject bookmark);
@@ -93,6 +107,7 @@ private:
     int volumeIndex = -1;
     QList<FilesystemEvidence::Entry> directories;
     QString volumeProperties;
+    std::optional<FilesystemEvidence::Entry> activeVersion;
     quint64 fileOffset = 0;
     quint64 imageOffset = 0;
     QSharedPointer<ForensicsTask> job;

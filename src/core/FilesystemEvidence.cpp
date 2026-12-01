@@ -21,6 +21,10 @@ FilesystemEvidence::WalkStatus walkStatus(int status)
         return Status::Stopped;
     case R_FS_WALK_UNSUPPORTED:
         return Status::Unsupported;
+#if R2_ABIVERSION >= 195
+    case R_FS_WALK_PARTIAL:
+        return Status::Partial;
+#endif
     default:
         return Status::Error;
     }
@@ -367,14 +371,33 @@ void FilesystemEvidence::addVolume(
     volume.filesystem = QString::fromUtf8(type);
     volume.mount = root ? mount : QByteArray();
 #if R2_ABIVERSION >= 187
-    if (root && root->p->open_id && volume.filesystem == QLatin1String("fat")) {
-        volume.deletedEntries = true;
-    } else if (root && root->p->open_id && volume.filesystem == QLatin1String("ext2")) {
-        if (auto *directory = r_fs_open_id(fs, mount.constData(), 2, R_FS_OPEN_CHAIN)) {
-            volume.deletedEntries = true;
-            r_fs_close(fs, directory);
-            r_fs_file_free(directory);
+    if (root) {
+        const bool ext = volume.filesystem == QLatin1String("ext2");
+        const bool ntfs = volume.filesystem == QLatin1String("ntfs");
+        const bool hfs = volume.filesystem == QLatin1String("hfs")
+                         || volume.filesystem == QLatin1String("hfsplus");
+        volume.deletedEntries = root->p->open_id
+                                && (ext || ntfs || hfs || volume.filesystem == QLatin1String("fat"));
+        if (ext && volume.deletedEntries) {
+            auto *directory = r_fs_open_id(fs, mount.constData(), 2, R_FS_OPEN_CHAIN);
+            volume.deletedEntries = directory != nullptr;
+            if (directory) {
+                r_fs_close(fs, directory);
+                r_fs_file_free(directory);
+            }
         }
+        volume.deletedRecords = volume.deletedEntries && (ntfs || hfs);
+        volume.namedStreams = volume.deletedRecords;
+#if R2_ABIVERSION >= 188
+        volume.fileExtents = root->p->extents && (!ext || volume.deletedEntries);
+        volume.allocationRanges = root->p->ranges && (!ext || volume.deletedEntries);
+#endif
+#if R2_ABIVERSION >= 189
+        volume.unwrittenRanges = ext && volume.allocationRanges;
+#endif
+#if R2_ABIVERSION >= 195
+        volume.fileVersions = root->p->versions != nullptr;
+#endif
     }
 #endif
     r_io_bank_use(io, imageBank);
@@ -424,8 +447,9 @@ QList<FilesystemEvidence::Entry> FilesystemEvidence::listDirectory(
     const QByteArray fullPath = volume.mount + path;
     RList *list;
 #if R2_ABIVERSION >= 187
-    if (view == DirectoryView::FreeInodes) {
-        if (volume.filesystem != QLatin1String("ext2")) {
+    if (view == DirectoryView::FreeInodes || view == DirectoryView::DeletedRecords) {
+        if ((view == DirectoryView::FreeInodes && volume.filesystem != QLatin1String("ext2"))
+            || (view == DirectoryView::DeletedRecords && !volume.deletedRecords)) {
             return {};
         }
         list = r_fs_dir(fs, volume.mount.constData(), 0, R_FS_VIEW_DELETED);
@@ -463,6 +487,7 @@ QList<FilesystemEvidence::Entry> FilesystemEvidence::listDirectory(
         entry.owner = file->uid;
         entry.group = file->gid;
         entry.mode = file->perm;
+        entry.namedStream = volume.namedStreams && path.endsWith("/..namedfork");
 #if R2_ABIVERSION >= 187
         entry.id = file->id;
         entry.firstOffset = file->off;
@@ -482,24 +507,122 @@ QList<FilesystemEvidence::Entry> FilesystemEvidence::listDirectory(
     return entries;
 }
 
+FilesystemEvidence::VersionList FilesystemEvidence::listVersions(
+    int index, const Entry &entry, const Progress &progress) const
+{
+    VersionList result;
+#if R2_ABIVERSION >= 195
+    const std::lock_guard lock(ioMutex);
+    const auto &volume = imageVolumes.at(index);
+    if (!volume.fileVersions || entry.directory || entry.namedStream || !selectVolume(volume)) {
+        return result;
+    }
+    const bool byId = entry.deleted || entry.path.isEmpty();
+    if (byId && entry.id == UT64_MAX) {
+        result.status = WalkStatus::Error;
+        return result;
+    }
+    const QByteArray path = byId ? volume.mount : volume.mount + entry.path;
+    const auto collect = [](const RFSVersion *raw, void *user) {
+        auto &result = *static_cast<VersionList *>(user);
+        if (result.versions.size() == 10000) {
+            result.limited = true;
+            return false;
+        }
+        Version version;
+        version.source = QString::fromUtf8(raw->source);
+        version.name = QString::fromUtf8(raw->name);
+        version.mountOptions = QString::fromUtf8(raw->mount_options);
+        version.id = raw->id;
+        version.objectId = raw->object_id;
+        version.generation = raw->generation;
+        version.transaction = raw->transaction;
+        version.size = raw->size;
+        version.flags = raw->flags;
+        version.match = raw->match == R_FS_VERSION_MATCH_IDENTITY ? Version::Match::Identity
+                        : raw->match == R_FS_VERSION_MATCH_PATH   ? Version::Match::Path
+                                                                  : Version::Match::Object;
+#if R2_ABIVERSION >= 197
+        version.ref = raw->ref;
+#endif
+        result.versions.append(std::move(version));
+        return true;
+    };
+    struct Cancellation
+    {
+        const Progress &progress;
+    } cancellation{progress};
+    RBreakBind binding{};
+    binding.user = &cancellation;
+    binding.check = [](void *user) {
+        const auto &progress = static_cast<Cancellation *>(user)->progress;
+        return progress && !progress(0, 0);
+    };
+    result.status = walkStatus(
+        r_fs_versions(fs, path.constData(), byId ? entry.id : UT64_MAX, collect, &result, &binding));
+#else
+    Q_UNUSED(index);
+    Q_UNUSED(entry);
+    Q_UNUSED(progress);
+#endif
+    return result;
+}
+
+FilesystemEvidence::Entry FilesystemEvidence::versionEntry(const Entry &entry, const Version &version)
+{
+    Entry historical;
+    historical.name = version.name.isEmpty() ? entry.name : version.name;
+    historical.path = entry.path;
+    historical.size = version.size;
+    historical.type = entry.type;
+    historical.id = version.id;
+#if R2_ABIVERSION >= 187
+    historical.deleted = version.flags & R_FS_FILE_DELETED;
+    historical.inferredName = version.flags & R_FS_FILE_HEURISTIC;
+    historical.partial = version.flags & R_FS_FILE_PARTIAL;
+    historical.conflict = version.flags & R_FS_FILE_CONFLICT;
+#endif
+    historical.version = version;
+    return historical;
+}
+
 RFSFile *FilesystemEvidence::openEntry(int index, const Entry &entry, MappingMethod method) const
 {
     const auto &volume = imageVolumes.at(index);
     if (!selectVolume(volume)) {
         return nullptr;
     }
+    if (entry.version) {
+#if R2_ABIVERSION >= 197
+        const auto *root = r_fs_mountpoint(fs, volume.mount.constData());
+        if (root && entry.version->canOpen() && root->mount_id == entry.version->ref.mount_id) {
+            return r_fs_open_version(fs, &entry.version->ref);
+        }
+#endif
+        return nullptr;
+    }
     if (entry.deleted) {
 #if R2_ABIVERSION >= 188
         if (entry.id != UT64_MAX) {
-            const ut32 flags = method == MappingMethod::Metadata ? R_FS_OPEN_CHAIN
-                               : method == MappingMethod::Contiguous
-                                   ? R_FS_OPEN_RECOVER | R_FS_OPEN_CONTIGUOUS
-                                   : R_FS_OPEN_RECOVER;
+            ut32 flags = method == MappingMethod::Metadata ? R_FS_OPEN_CHAIN : R_FS_OPEN_RECOVER;
+            if (method == MappingMethod::Contiguous) {
+                flags |= R_FS_OPEN_CONTIGUOUS;
+            }
+#if R2_ABIVERSION >= 190
+            if (method == MappingMethod::Salvage) {
+                flags |= R_FS_OPEN_SALVAGE;
+            }
+#endif
             return r_fs_open_id(fs, volume.mount.constData(), entry.id, flags);
         }
 #endif
         return nullptr;
     }
+#if R2_ABIVERSION >= 188
+    if (entry.namedStream && entry.id != UT64_MAX) {
+        return r_fs_open_id(fs, volume.mount.constData(), entry.id, R_FS_OPEN_CHAIN);
+    }
+#endif
     Q_UNUSED(method);
     const QByteArray path = volume.mount + entry.path;
     return r_fs_open(fs, path.constData(), false);
@@ -585,7 +708,7 @@ FilesystemEvidence::Mapping FilesystemEvidence::fileMapping(
     mapping.heuristic = method == MappingMethod::Contiguous && entry.deleted;
 #if R2_ABIVERSION >= 188
     const auto &volume = imageVolumes.at(index);
-    if (volume.mount.isEmpty() || !volume.deletedEntries) {
+    if (volume.mount.isEmpty() || !volume.fileExtents) {
         return mapping;
     }
     auto *file = openEntry(index, entry, method);
@@ -621,7 +744,7 @@ FilesystemEvidence::Mapping FilesystemEvidence::fileMapping(
     const int status = r_fs_extents(file, collect, &extents);
     mapping.status = extents.outsideVolume ? WalkStatus::Error : walkStatus(status);
     mapping.conflict |= (file->flags & R_FS_FILE_CONFLICT) != 0;
-    mapping.partial = file->flags & R_FS_FILE_PARTIAL;
+    mapping.partial = entry.partial || (file->flags & R_FS_FILE_PARTIAL);
     mapping.heuristic
         = method == MappingMethod::Contiguous
           || std::any_of(mapping.ranges.cbegin(), mapping.ranges.cend(), [](const Range &range) {
@@ -676,7 +799,7 @@ FilesystemEvidence::Mapping FilesystemEvidence::allocationMapping(
     Mapping mapping;
 #if R2_ABIVERSION >= 188
     const auto &volume = imageVolumes.at(index);
-    if (!volume.deletedEntries || !selectVolume(volume)) {
+    if (!volume.allocationRanges || !selectVolume(volume)) {
         return mapping;
     }
     struct Scan
@@ -725,7 +848,8 @@ FilesystemEvidence::Transfer FilesystemEvidence::exportFile(
     Transfer result;
     result.declaredBytes = entry.size;
     result.heuristic = method == MappingMethod::Contiguous && entry.deleted;
-    if (entry.directory || method == MappingMethod::Metadata || !output.isWritable()) {
+    if (entry.directory || method == MappingMethod::Metadata || method == MappingMethod::Salvage
+        || !output.isWritable()) {
         result.error
             = QCoreApplication::translate("FilesystemEvidence", "Cannot export this entry.");
         return result;
@@ -756,7 +880,7 @@ FilesystemEvidence::Transfer FilesystemEvidence::exportFile(
     quint64 available = file->size;
     bool completeMap = true;
 #if R2_ABIVERSION >= 188
-    if (entry.deleted) {
+    if (entry.deleted || entry.version) {
         struct Plan
         {
             const Progress &progress;
@@ -775,8 +899,10 @@ FilesystemEvidence::Transfer FilesystemEvidence::exportFile(
             return true;
         };
         const int status = r_fs_extents(file.get(), collect, &plan);
-        available = plan.readable;
-        completeMap = status == R_FS_WALK_COMPLETE && available == file->size;
+        if (!entry.version || status != R_FS_WALK_UNSUPPORTED) {
+            available = plan.readable;
+            completeMap = status == R_FS_WALK_COMPLETE && available == file->size;
+        }
         result.conflict = (file->flags & R_FS_FILE_CONFLICT) != 0;
         result.heuristic |= plan.heuristic;
     }
@@ -807,6 +933,12 @@ FilesystemEvidence::Transfer FilesystemEvidence::exportFile(
     }
     result.cancelled |= progress && !progress(result.writtenBytes, available);
     result.conflict |= entry.conflict;
+    if (entry.version) {
+#if R2_ABIVERSION >= 188
+        completeMap &= !entry.partial && !(file->flags & R_FS_FILE_PARTIAL);
+        result.conflict |= (file->flags & R_FS_FILE_CONFLICT) != 0;
+#endif
+    }
     result.complete = !result.cancelled && !result.writeError && completeMap
                       && result.writtenBytes == result.declaredBytes;
     if (result.complete || result.writtenBytes) {

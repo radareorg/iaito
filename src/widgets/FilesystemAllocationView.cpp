@@ -204,7 +204,7 @@ bool FilesystemAllocationView::eventFilter(QObject *object, QEvent *event)
 
 void FilesystemAllocationView::setVolume(const Evidence::Volume *volume)
 {
-    const bool supported = volume && volume->deletedEntries && R2_ABIVERSION >= 188;
+    const bool supported = volume && volume->allocationRanges;
     volumeStart = volume ? volume->start : 0;
     volumeLength = volume ? volume->length : 0;
     selectedOffset = UT64_MAX;
