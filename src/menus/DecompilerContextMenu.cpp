@@ -18,12 +18,10 @@
 DecompilerContextMenu::DecompilerContextMenu(QWidget *parent, MainWindow *mainWindow)
     : QMenu(parent)
     , mainWindow(mainWindow)
-    , curHighlightedWord(QString())
-    , offset(0)
+    , offset(RVA_INVALID)
     , decompiledFunctionAddress(RVA_INVALID)
     , firstOffsetInLine(RVA_INVALID)
     , isTogglingBreakpoints(false)
-    , annotationHere(nullptr)
     , actionCopy(tr("Copy"), this)
     , actionCopyInstructionAddress(tr("Copy address (<address>)"), this)
     , actionCopyReferenceAddress(tr("Copy address of [flag] (<address>)"), this)
@@ -123,14 +121,9 @@ DecompilerContextMenu::DecompilerContextMenu(QWidget *parent, MainWindow *mainWi
 
 DecompilerContextMenu::~DecompilerContextMenu() {}
 
-void DecompilerContextMenu::setAnnotationHere(RCodeMetaItem *annotation)
+void DecompilerContextMenu::setToken(std::optional<Token> token)
 {
-    annotationHere = annotation;
-}
-
-void DecompilerContextMenu::setCurHighlightedWord(QString word)
-{
-    curHighlightedWord = word;
+    this->token = std::move(token);
 }
 
 void DecompilerContextMenu::setOffset(RVA newOffset)
@@ -224,7 +217,7 @@ void DecompilerContextMenu::aboutToShowSlot()
     actionAddComment.setEnabled(firstOffsetInLine != RVA_INVALID);
     if (this->firstOffsetInLine != RVA_MAX) {
         actionShowInSubmenu.setVisible(true);
-        QString comment = Core()->cmdRawAt("CC.", this->firstOffsetInLine);
+        QString comment = Core()->getCommentAt(firstOffsetInLine);
         if (comment.isEmpty()) {
             actionDeleteComment.setVisible(false);
             actionAddComment.setText(tr("Add Comment"));
@@ -263,66 +256,59 @@ void DecompilerContextMenu::aboutToShowSlot()
     QString progCounterName = Core()->getRegisterName("PC").toUpper();
     actionSetPC.setText(tr("Set %1 here").arg(progCounterName));
 
-    if (!annotationHere
-        || annotationHere->type == R_CODEMETA_TYPE_CONSTANT_VARIABLE) { // If constant, don't show
-        // rename and targeted show-in
-        actionRenameThingHere.setVisible(false);
-        copySeparator->setVisible(false);
-    } else {
-        copySeparator->setVisible(true);
-        if (annotationHere->type == R_CODEMETA_TYPE_FUNCTION_NAME) {
-            actionRenameThingHere.setText(
-                tr("Rename function %1").arg(QString(annotationHere->reference.name)));
-        } else if (annotationHere->type == R_CODEMETA_TYPE_GLOBAL_VARIABLE) {
-            RFlagItem *flagDetails
-                = r_flag_get_i(Core()->core()->flags, annotationHere->reference.offset);
-            if (flagDetails) {
-                actionRenameThingHere.setText(tr("Rename %1").arg(QString(flagDetails->name)));
-                actionDeleteName.setText(tr("Remove %1").arg(QString(flagDetails->name)));
-                actionDeleteName.setVisible(true);
+    const bool canRename = token && token->type != R_CODEMETA_TYPE_CONSTANT_VARIABLE;
+    actionRenameThingHere.setVisible(canRename);
+    actionRenameThingHere.setEnabled(canRename);
+    actionDeleteName.setVisible(false);
+    copySeparator->setVisible(isReference());
+    if (canRename) {
+        if (token->type == R_CODEMETA_TYPE_FUNCTION_NAME) {
+            actionRenameThingHere.setText(tr("Rename function %1").arg(token->name));
+        } else if (token->type == R_CODEMETA_TYPE_GLOBAL_VARIABLE) {
+            const QString name = flagNameForToken();
+            if (name.isEmpty()) {
+                actionRenameThingHere.setText(tr("Add name to %1").arg(token->name));
             } else {
-                actionRenameThingHere.setText(tr("Add name to %1").arg(curHighlightedWord));
+                actionRenameThingHere.setText(tr("Rename %1").arg(name));
+                actionDeleteName.setText(tr("Remove %1").arg(name));
+                actionDeleteName.setVisible(true);
             }
         }
     }
+    actionCopyInstructionAddress.setVisible(offset != RVA_INVALID);
     actionCopyInstructionAddress.setText(tr("Copy address (%1)").arg(RAddressString(offset)));
+    actionXRefs.setVisible(isReference());
     if (isReference()) {
         actionCopyReferenceAddress.setVisible(true);
-        RVA referenceAddr = annotationHere->reference.offset;
-        RFlagItem *flagDetails = r_flag_get_i(Core()->core()->flags, referenceAddr);
-        if (annotationHere->type == R_CODEMETA_TYPE_FUNCTION_NAME) {
+        RVA referenceAddr = token->address;
+        const QString flagName = flagNameForToken();
+        if (token->type == R_CODEMETA_TYPE_FUNCTION_NAME) {
             actionCopyReferenceAddress.setText(
-                tr("Copy address of %1 (%2)")
-                    .arg(QString(annotationHere->reference.name), RAddressString(referenceAddr)));
-        } else if (flagDetails) {
+                tr("Copy address of %1 (%2)").arg(token->name, RAddressString(referenceAddr)));
+        } else if (!flagName.isEmpty()) {
             actionCopyReferenceAddress.setText(
-                tr("Copy address of %1 (%2)").arg(flagDetails->name, RAddressString(referenceAddr)));
+                tr("Copy address of %1 (%2)").arg(flagName, RAddressString(referenceAddr)));
         } else {
             actionCopyReferenceAddress.setText(
                 tr("Copy address (%1)").arg(RAddressString(referenceAddr)));
         }
     } else {
-        actionXRefs.setVisible(false);
         actionCopyReferenceAddress.setVisible(false);
     }
     if (actionShowInSubmenu.menu() != nullptr) {
         actionShowInSubmenu.menu()->deleteLater();
     }
-    actionShowInSubmenu.setMenu(mainWindow->createShowInMenu(this, offset));
+    actionShowInSubmenu.setMenu(mainWindow ? mainWindow->createShowInMenu(this, offset) : nullptr);
     updateTargetMenuActions();
 
-    if (!isFunctionVariable()) {
-        actionEditFunctionVariables.setVisible(false);
-    } else {
-        actionEditFunctionVariables.setText(
-            tr("Edit variable %1").arg(QString(annotationHere->variable.name)));
-        actionRenameThingHere.setText(
-            tr("Rename variable %1").arg(QString(annotationHere->variable.name)));
-        if (!variablePresentInR2()) {
-            actionEditFunctionVariables.setDisabled(true);
-            actionRenameThingHere.setDisabled(true);
-            setToolTipsVisible(true);
-        }
+    actionEditFunctionVariables.setVisible(isFunctionVariable());
+    if (isFunctionVariable()) {
+        actionEditFunctionVariables.setText(tr("Edit variable %1").arg(token->name));
+        actionRenameThingHere.setText(tr("Rename variable %1").arg(token->name));
+        const bool present = variablePresentInR2();
+        actionEditFunctionVariables.setEnabled(present);
+        actionRenameThingHere.setEnabled(present);
+        setToolTipsVisible(!present);
     }
 }
 
@@ -423,6 +409,7 @@ void DecompilerContextMenu::setActionShowDisassembly()
 
 void DecompilerContextMenu::setActionRenameThingHere()
 {
+    actionRenameThingHere.setObjectName(QStringLiteral("actionRenameThingHere"));
     ShortcutMgr()->bindAction("decompiler.rename", &actionRenameThingHere);
     connect(
         &actionRenameThingHere,
@@ -528,8 +515,9 @@ void DecompilerContextMenu::actionEditAnnotationTriggered()
 
 void DecompilerContextMenu::actionCopyReferenceAddressTriggered()
 {
-    QClipboard *clipboard = QApplication::clipboard();
-    clipboard->setText(RAddressString(annotationHere->reference.offset));
+    if (isReference()) {
+        QApplication::clipboard()->setText(RAddressString(token->address));
+    }
 }
 
 void DecompilerContextMenu::actionCopyDeepLinkTriggered()
@@ -558,88 +546,77 @@ void DecompilerContextMenu::actionDeleteCommentTriggered()
 
 void DecompilerContextMenu::actionRenameThingHereTriggered()
 {
-    if (!annotationHere || annotationHere->type == R_CODEMETA_TYPE_CONSTANT_VARIABLE) {
+    if (!token || token->type == R_CODEMETA_TYPE_CONSTANT_VARIABLE) {
         return;
     }
-    RCoreLocked core = Core()->core();
+    const Token target = *token;
+    const RVA functionAddress = decompiledFunctionAddress;
     bool ok;
-    auto type = annotationHere->type;
-    if (type == R_CODEMETA_TYPE_FUNCTION_NAME) {
-        QString currentName(annotationHere->reference.name);
-        RVA func_addr = annotationHere->reference.offset;
-        RAnalFunction *func = Core()->functionAt(func_addr);
-        if (func == NULL) {
-            QString function_name = QInputDialog::getText(
-                this,
-                tr("Define this function at %2").arg(RAddressString(func_addr)),
-                tr("Function name:"),
-                QLineEdit::Normal,
-                currentName,
-                &ok);
-            if (ok && !function_name.isEmpty()) {
-                Core()->createFunctionAt(func_addr, function_name);
-            }
-        } else {
-            QString newName = QInputDialog::getText(
-                this->mainWindow,
-                tr("Rename function %2").arg(currentName),
-                tr("Function name:"),
-                QLineEdit::Normal,
-                currentName,
-                &ok);
-            if (ok && !newName.isEmpty()) {
-                Core()->renameFunction(func_addr, newName);
+    if (target.type == R_CODEMETA_TYPE_FUNCTION_NAME) {
+        const bool defined = Core()->functionAt(target.address) != nullptr;
+        const QString title
+            = defined ? tr("Rename function %1").arg(target.name)
+                      : tr("Define this function at %1").arg(RAddressString(target.address));
+        const QString name
+            = QInputDialog::getText(
+                  parentWidget(), title, tr("Function name:"), QLineEdit::Normal, target.name, &ok)
+                  .trimmed();
+        if (ok && !name.isEmpty()) {
+            if (defined) {
+                Core()->renameFunction(target.address, name);
+            } else {
+                Core()->createFunctionAt(target.address, name);
             }
         }
-    } else if (type == R_CODEMETA_TYPE_GLOBAL_VARIABLE) {
-        RVA var_addr = annotationHere->reference.offset;
-        RFlagItem *flagDetails = r_flag_get_i(core->flags, var_addr);
-        if (flagDetails) {
-            QString newName = QInputDialog::getText(
-                this,
-                tr("Rename %2").arg(flagDetails->name),
-                tr("Enter name"),
-                QLineEdit::Normal,
-                flagDetails->name,
-                &ok);
-            if (ok && !newName.isEmpty()) {
-                Core()->renameFlag(flagDetails->name, newName);
-            }
-        } else {
-            QString newName = QInputDialog::getText(
-                this,
-                tr("Add name to %2").arg(curHighlightedWord),
-                tr("Enter name"),
-                QLineEdit::Normal,
-                curHighlightedWord,
-                &ok);
-            if (ok && !newName.isEmpty()) {
-                Core()->addFlag(var_addr, newName, 1);
+    } else if (target.type == R_CODEMETA_TYPE_GLOBAL_VARIABLE) {
+        const QString oldName = flagNameForToken();
+        const QString title = oldName.isEmpty() ? tr("Add name to %1").arg(target.name)
+                                                : tr("Rename %1").arg(oldName);
+        const QString name = QInputDialog::getText(
+                                 parentWidget(),
+                                 title,
+                                 tr("Enter name"),
+                                 QLineEdit::Normal,
+                                 oldName.isEmpty() ? target.name : oldName,
+                                 &ok)
+                                 .trimmed();
+        if (ok && !name.isEmpty()) {
+            if (oldName.isEmpty()) {
+                Core()->addFlag(target.address, name, 1);
+            } else {
+                Core()->renameFlag(oldName, name);
             }
         }
     } else if (isFunctionVariable()) {
         if (!variablePresentInR2()) {
-            // Show can't rename this variable dialog
             QMessageBox::critical(
-                this,
-                tr("Rename local variable %1").arg(QString(annotationHere->variable.name)),
-                tr("Can't rename this variable. "
-                   "Only local variables defined in disassembly can be "
-                   "renamed."));
+                parentWidget(),
+                tr("Rename local variable %1").arg(target.name),
+                tr("Only variables recorded in the function analysis can be renamed."));
             return;
         }
-        QString oldName(annotationHere->variable.name);
-        QString newName = QInputDialog::getText(
-            this, tr("Rename %2").arg(oldName), tr("Enter name"), QLineEdit::Normal, oldName, &ok);
-        if (ok && !newName.isEmpty()) {
-            Core()->renameFunctionVariable(newName, oldName, decompiledFunctionAddress);
+        const QString name = QInputDialog::getText(
+                                 parentWidget(),
+                                 tr("Rename %1").arg(target.name),
+                                 tr("Enter name"),
+                                 QLineEdit::Normal,
+                                 target.name,
+                                 &ok)
+                                 .trimmed();
+        if (ok && !name.isEmpty()) {
+            Core()->renameFunctionVariable(name, target.name, functionAddress);
         }
     }
 }
 
 void DecompilerContextMenu::actionDeleteNameTriggered()
 {
-    Core()->delFlag(annotationHere->reference.offset);
+    if (token && token->type == R_CODEMETA_TYPE_GLOBAL_VARIABLE) {
+        const QString name = flagNameForToken();
+        if (!name.isEmpty()) {
+            Core()->delFlag(name);
+        }
+    }
 }
 
 void DecompilerContextMenu::actionEditFunctionVariablesTriggered()
@@ -649,13 +626,12 @@ void DecompilerContextMenu::actionEditFunctionVariablesTriggered()
     } else if (!variablePresentInR2()) {
         QMessageBox::critical(
             this,
-            tr("Edit local variable %1").arg(QString(annotationHere->variable.name)),
+            tr("Edit local variable %1").arg(token->name),
             tr("Can't edit this variable. Only local variables defined in "
                "disassembly can be edited."));
         return;
     }
-    EditVariablesDialog
-        dialog(decompiledFunctionAddress, QString(annotationHere->variable.name), this);
+    EditVariablesDialog dialog(decompiledFunctionAddress, token->name, this);
     dialog.exec();
 }
 
@@ -665,10 +641,10 @@ void DecompilerContextMenu::actionXRefsTriggered()
         return;
     }
     XrefsDialog dialog(mainWindow, nullptr);
-    QString displayString = (annotationHere->type == R_CODEMETA_TYPE_FUNCTION_NAME)
-                                ? QString(annotationHere->reference.name)
-                                : RAddressString(annotationHere->reference.offset);
-    dialog.fillRefsForAddress(annotationHere->reference.offset, displayString, false);
+    QString displayString = (token->type == R_CODEMETA_TYPE_FUNCTION_NAME)
+                                ? token->name
+                                : RAddressString(token->address);
+    dialog.fillRefsForAddress(token->address, displayString, false);
     dialog.exec();
 }
 
@@ -745,27 +721,23 @@ void DecompilerContextMenu::updateTargetMenuActions()
         action->deleteLater();
     }
     showTargetMenuActions.clear();
-    RCoreLocked core = Core()->core();
-    if (isReference()) {
+    if (mainWindow && isReference()) {
         QString name;
         QMenu *menu = NULL;
-        if (annotationHere->type == R_CODEMETA_TYPE_GLOBAL_VARIABLE
-            || annotationHere->type == R_CODEMETA_TYPE_CONSTANT_VARIABLE) {
-            menu = mainWindow->createShowInMenu(
-                this, annotationHere->reference.offset, MainWindow::AddressTypeHint::Data);
-            RVA var_addr = annotationHere->reference.offset;
-            RFlagItem *flagDetails = r_flag_get_i(core->flags, var_addr);
-            if (flagDetails) {
-                name = tr("Show %1 in").arg(flagDetails->name);
+        if (token->type == R_CODEMETA_TYPE_GLOBAL_VARIABLE
+            || token->type == R_CODEMETA_TYPE_CONSTANT_VARIABLE) {
+            menu = mainWindow
+                       ->createShowInMenu(this, token->address, MainWindow::AddressTypeHint::Data);
+            const QString flagName = flagNameForToken();
+            if (!flagName.isEmpty()) {
+                name = tr("Show %1 in").arg(flagName);
             } else {
-                name = tr("Show %1 in").arg(RAddressString(annotationHere->reference.offset));
+                name = tr("Show %1 in").arg(RAddressString(token->address));
             }
-        } else if (annotationHere->type == R_CODEMETA_TYPE_FUNCTION_NAME) {
+        } else if (token->type == R_CODEMETA_TYPE_FUNCTION_NAME) {
             menu = mainWindow->createShowInMenu(
-                this, annotationHere->reference.offset, MainWindow::AddressTypeHint::Function);
-            name = tr("%1 (%2)").arg(
-                QString(annotationHere->reference.name),
-                RAddressString(annotationHere->reference.offset));
+                this, token->address, MainWindow::AddressTypeHint::Function);
+            name = tr("%1 (%2)").arg(token->name, RAddressString(token->address));
         }
         auto action = new QAction(name, this);
         action->setIcon(actionShowInSubmenu.icon());
@@ -778,29 +750,38 @@ void DecompilerContextMenu::updateTargetMenuActions()
 
 RVA DecompilerContextMenu::functionDetailsAddress() const
 {
-    return annotationHere && annotationHere->type == R_CODEMETA_TYPE_FUNCTION_NAME
-               ? annotationHere->reference.offset
-               : decompiledFunctionAddress;
+    return token && token->type == R_CODEMETA_TYPE_FUNCTION_NAME ? token->address
+                                                                 : decompiledFunctionAddress;
 }
 
 bool DecompilerContextMenu::isReference()
 {
-    return (annotationHere && r_codemeta_item_is_reference(annotationHere));
+    return token && token->address != RVA_INVALID
+           && (token->type == R_CODEMETA_TYPE_FUNCTION_NAME
+               || token->type == R_CODEMETA_TYPE_GLOBAL_VARIABLE
+               || token->type == R_CODEMETA_TYPE_CONSTANT_VARIABLE);
 }
 
 bool DecompilerContextMenu::isFunctionVariable()
 {
-    return (annotationHere && r_codemeta_item_is_variable(annotationHere));
+    return token
+           && (token->type == R_CODEMETA_TYPE_LOCAL_VARIABLE
+               || token->type == R_CODEMETA_TYPE_FUNCTION_PARAMETER);
 }
 
 bool DecompilerContextMenu::variablePresentInR2()
 {
-    QString variableName(annotationHere->variable.name);
-    QList<VariableDescription> variables = Core()->getVariables(offset);
-    for (const VariableDescription &var : variables) {
-        if (var.name == variableName) {
-            return true;
-        }
+    auto core = Core()->core();
+    RAnalFunction *function = r_anal_get_function_at(core->anal, decompiledFunctionAddress);
+    return function && r_anal_function_get_var_byname(function, token->name.toUtf8().constData());
+}
+
+QString DecompilerContextMenu::flagNameForToken() const
+{
+    auto core = Core()->core();
+    RFlagItem *flag = r_flag_get(core->flags, token->name.toUtf8().constData());
+    if (!flag || flag->addr != token->address) {
+        flag = r_flag_get_i(core->flags, token->address);
     }
-    return false;
+    return flag ? QString::fromUtf8(flag->name) : QString();
 }

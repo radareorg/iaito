@@ -3,6 +3,7 @@
 
 #include "common/TextEditDialog.h"
 #include "core/Iaito.h"
+#include <optional>
 #include <QKeySequence>
 #include <QMenu>
 
@@ -13,18 +14,24 @@ class DecompilerContextMenu : public QMenu
     Q_OBJECT
 
 public:
+    struct Token
+    {
+        RCodeMetaItemType type;
+        QString name;
+        RVA address = RVA_INVALID;
+    };
+
     DecompilerContextMenu(QWidget *parent, MainWindow *mainWindow);
     ~DecompilerContextMenu();
 
     bool getIsTogglingBreakpoints();
-    void setAnnotationHere(RCodeMetaItem *annotation);
+    void setToken(std::optional<Token> token);
     RVA getFirstOffsetInLine();
 
 signals:
     void copy();
 
 public slots:
-    void setCurHighlightedWord(QString word);
     void setOffset(RVA newOffset);
     void setDecompiledFunctionAddress(RVA functionAddr);
     void setFirstOffsetInLine(RVA firstOffset);
@@ -58,10 +65,10 @@ private slots:
 
 private:
     RVA functionDetailsAddress() const;
+    QString flagNameForToken() const;
 
     // Private variables
     MainWindow *mainWindow;
-    QString curHighlightedWord;
     RVA offset;
     RVA decompiledFunctionAddress;
     /**
@@ -80,11 +87,7 @@ private:
      * are present in the line under cursor.
      */
     QVector<RVA> availableBreakpoints;
-    /**
-     * Context-related annotation for the data under cursor in the decompiler
-     * widget. If such an annotation doesn't exist, its value is nullptr.
-     */
-    RCodeMetaItem *annotationHere;
+    std::optional<Token> token;
 
     // Actions and menus in the context menu
     QAction actionCopy;
@@ -162,28 +165,28 @@ private:
      * @brief Updates targeted "Show in" menu.
      *
      * Removes all actions from the existing targeted "show in" menu. If
-     * annotationHere represents an item that has an address assigned to it,
+     * the token represents an item that has an address assigned to it,
      * insert actions compatible with the type of this item in the targeted
      * "Show in" menu.
      */
     void updateTargetMenuActions();
 
     /**
-     * @brief Check if annotationHere is a reference (function name,
+     * @brief Check if the token is a reference (function name,
      * global variable, constant variable with an address).
      *
      * @return True if annotationHere is a reference, otherwise false.
      */
     bool isReference();
     /**
-     * @brief Check if annotationHere is a function variable
+     * @brief Check if the token is a function variable
      * (local variable or function parameter).
      *
      * @return True if annotationHere is a function variable, otherwise false.
      */
     bool isFunctionVariable();
     /**
-     * @brief Check if the function variable annotated by annotationHere is
+     * @brief Check if the function variable under the cursor is
      * present in radare2.
      *
      * @return True if the variable is present, otherwise false

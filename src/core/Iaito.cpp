@@ -928,11 +928,15 @@ void IaitoCore::renameFlag(QString old_name, QString new_name)
 
 void IaitoCore::renameFunctionVariable(QString newName, QString oldName, RVA functionAddress)
 {
-    CORE_LOCK();
-    RAnalFunction *function = r_anal_get_function_at(core->anal, functionAddress);
-    RAnalVar *variable = r_anal_function_get_var_byname(function, oldName.toUtf8().constData());
-    if (variable) {
-        r_anal_var_rename(core->anal, variable, newName.toUtf8().constData());
+    {
+        CORE_LOCK();
+        RAnalFunction *function = r_anal_get_function_at(core->anal, functionAddress);
+        RAnalVar *variable
+            = function ? r_anal_function_get_var_byname(function, oldName.toUtf8().constData())
+                       : nullptr;
+        if (!variable || !r_anal_var_rename(core->anal, variable, newName.toUtf8().constData())) {
+            return;
+        }
     }
     emit refreshCodeViews();
 }
@@ -1072,13 +1076,27 @@ int IaitoCore::sizeofDataMeta(RVA addr)
 
 void IaitoCore::setComment(RVA addr, const QString &cmt)
 {
-    cmdRawAt(QStringLiteral("CCu base64:%1").arg(QString(cmt.toLocal8Bit().toBase64())), addr);
+    if (addr == RVA_INVALID) {
+        return;
+    }
+    {
+        CORE_LOCK();
+        if (!r_meta_set_string(core->anal, R_META_TYPE_COMMENT, addr, cmt.toUtf8().constData())) {
+            return;
+        }
+    }
     emit commentsChanged(addr);
 }
 
 void IaitoCore::delComment(RVA addr)
 {
-    cmdRawAt("CC-", addr);
+    if (addr == RVA_INVALID) {
+        return;
+    }
+    {
+        CORE_LOCK();
+        r_meta_del(core->anal, R_META_TYPE_COMMENT, addr, 1);
+    }
     emit commentsChanged(addr);
 }
 
@@ -1090,7 +1108,7 @@ void IaitoCore::delComment(RVA addr)
 QString IaitoCore::getCommentAt(RVA addr)
 {
     CORE_LOCK();
-    return r_meta_get_string(core->anal, R_META_TYPE_COMMENT, addr);
+    return QString::fromUtf8(r_meta_get_string(core->anal, R_META_TYPE_COMMENT, addr));
 }
 
 void IaitoCore::setImmediateBase(const QString &r2BaseName, RVA offset)

@@ -2,6 +2,7 @@
 #include "common/Configuration.h"
 #include "core/Iaito.h"
 
+#include <utility>
 #include <QDebug>
 #include <QMetaObject>
 #include <QThread>
@@ -15,7 +16,18 @@ DecompileTask::DecompileTask(Decompiler *decompiler, RVA addr, QObject *parent)
     setParent(parent);
 }
 
-DecompileTask::~DecompileTask() {}
+DecompileTask::~DecompileTask()
+{
+    wait();
+    if (code) {
+        r_codemeta_free(code);
+    }
+}
+
+RCodeMeta *DecompileTask::takeCode()
+{
+    return std::exchange(code, nullptr);
+}
 
 void DecompileTask::interrupt()
 {

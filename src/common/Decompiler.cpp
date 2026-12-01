@@ -188,9 +188,33 @@ static void addCodeMetaAnnotations(
     const QString &codeString,
     R2JsonDecompiler::AnnotationMode annotationMode)
 {
+    const QByteArray utf8 = codeString.toUtf8();
+    QVector<int> textPositions;
+    if (utf8.size() != codeString.size()) {
+        // radare2 reports byte offsets while Qt uses UTF-16 document positions.
+        textPositions.resize(utf8.size() + 1);
+        int position = 0;
+        for (int i = 0; i < utf8.size();) {
+            const auto lead = static_cast<unsigned char>(utf8.at(i));
+            const int length = lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
+            std::fill_n(textPositions.begin() + i, length, position);
+            i += length;
+            position += length == 4 ? 2 : 1;
+        }
+        textPositions.last() = position;
+    }
+
     for (const QJsonValue &line : annotations) {
-        const QJsonObject obj = line.toObject();
+        QJsonObject obj = line.toObject();
         if (!obj.isEmpty()) {
+            if (!textPositions.isEmpty()) {
+                for (const auto &key : {QStringLiteral("start"), QStringLiteral("end")}) {
+                    if (const int offset = obj.value(key).toInt(-1); offset >= 0) {
+                        const int last = textPositions.size() - 1;
+                        obj[key] = textPositions.at(std::min(offset, last));
+                    }
+                }
+            }
             addCodeMetaAnnotation(code, obj, codeString, annotationMode);
         }
     }

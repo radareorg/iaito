@@ -17,7 +17,7 @@ public:
 
     void interrupt() override;
 
-    RCodeMeta *getCode() { return code; }
+    RCodeMeta *takeCode();
 
 protected:
     void runTask() override;

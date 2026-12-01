@@ -43,7 +43,7 @@ inline std::optional<CodeMetaRange> codeMetaOffsetRangeFromJson(
     }
 
     if (end == start) {
-        int lineStart = code.lastIndexOf(QLatin1Char('\n'), start - 1);
+        int lineStart = start > 0 ? code.lastIndexOf(QLatin1Char('\n'), start - 1) : -1;
         lineStart = (lineStart < 0) ? 0 : lineStart + 1;
         int lineEnd = code.indexOf(QLatin1Char('\n'), start);
         if (lineEnd < 0) {

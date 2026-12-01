@@ -25,6 +25,7 @@
 #include <QAbstractSlider>
 #include <QApplication>
 #include <QClipboard>
+#include <QContextMenuEvent>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileDialog>
@@ -50,7 +51,6 @@ DecompilerWidget::DecompilerWidget(MainWindow *main)
     : MemoryDockWidget(MemoryWidgetType::Decompiler, main)
     , mCtxMenu(new DecompilerContextMenu(this, main))
     , ui(new Ui::DecompilerWidget)
-    , decompilerBusy(false)
     , seekFromCursor(false)
     , scrollerHorizontal(0)
     , scrollerVertical(0)
@@ -140,13 +140,6 @@ DecompilerWidget::DecompilerWidget(MainWindow *main)
     refreshOptionsCombo();
     connectCursorPositionChanged(true);
     connect(seekable, &IaitoSeekable::seekableSeekChanged, this, &DecompilerWidget::seekChanged);
-    ui->textEdit->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(
-        ui->textEdit,
-        &QWidget::customContextMenuRequested,
-        this,
-        &DecompilerWidget::showDecompilerContextMenu);
-
     connect(Core(), &IaitoCore::breakpointsChanged, this, &DecompilerWidget::updateBreakpoints);
     mCtxMenu->addSeparator();
     using ContextMenuIcons::Icon;
@@ -189,7 +182,7 @@ DecompilerWidget::DecompilerWidget(MainWindow *main)
         Icon::Expand,
         foldingColor);
     connect(ui->textEdit, &DecompilerTextEdit::foldingChanged, this, [this]() {
-        updateCursorContext();
+        updateCursorContext(ui->textEdit->textCursor());
         updateSelection();
         refreshDecompilerHover();
     });
@@ -389,6 +382,25 @@ RVA DecompilerWidget::symbolTarget(const QString &name, RVA offset)
     return referenceTarget;
 }
 
+static QTextCursor symbolCursor(QTextCursor cursor)
+{
+    static const QRegularExpression tokens(
+        R"(\b(?:0[xX][0-9a-fA-F]+|[\p{L}_$][\p{L}\p{N}_.$]*(?:::[\p{L}_$~][\p{L}\p{N}_.$]*)*)\b)",
+        QRegularExpression::UseUnicodePropertiesOption);
+    auto matches = tokens.globalMatch(cursor.block().text());
+    while (matches.hasNext()) {
+        const auto match = matches.next();
+        if (cursor.positionInBlock() >= match.capturedStart()
+            && cursor.positionInBlock() < match.capturedEnd()) {
+            const int start = cursor.block().position() + match.capturedStart();
+            cursor.setPosition(start);
+            cursor.setPosition(start + match.capturedLength(), QTextCursor::KeepAnchor);
+            return cursor;
+        }
+    }
+    return {};
+}
+
 RVA DecompilerWidget::tokenTarget(QTextCursor &cursor)
 {
     if (cursor.isNull()) {
@@ -425,38 +437,32 @@ RVA DecompilerWidget::tokenTarget(QTextCursor &cursor)
     }
 
     // Decompilers without reference annotations still expose addresses and symbols.
-    static const QRegularExpression tokens(
-        R"(\b(?:0[xX][0-9a-fA-F]+|[\p{L}_$][\p{L}\p{N}_.$]*(?:::[\p{L}_$~][\p{L}\p{N}_.$]*)*)\b)",
-        QRegularExpression::UseUnicodePropertiesOption);
-    auto matches = tokens.globalMatch(cursor.block().text());
-    while (matches.hasNext()) {
-        const QRegularExpressionMatch match = matches.next();
-        if (cursor.positionInBlock() < match.capturedStart()
-            || cursor.positionInBlock() >= match.capturedEnd()) {
-            continue;
-        }
-        const QString token = match.captured();
-        const int start = cursor.block().position() + match.capturedStart();
-        cursor.setPosition(start);
-        cursor.setPosition(start + match.capturedLength(), QTextCursor::KeepAnchor);
-        if (token.startsWith(QLatin1String("0x"), Qt::CaseInsensitive)) {
-            bool ok = false;
-            const RVA address = token.toULongLong(&ok, 16);
-            return ok ? address : RVA_INVALID;
-        }
-        {
-            RCoreLocked core = Core()->core();
-            const QByteArray name = token.toUtf8();
-            if (RFlagItem *flag = r_flag_get(core->flags, name.constData())) {
-                return flag->addr;
-            }
-            if (RAnalFunction *function = r_anal_get_function_byname(core->anal, name.constData())) {
-                return function->addr;
-            }
-        }
-        return symbolTarget(token, offset);
+    const QTextCursor symbol = symbolCursor(cursor);
+    if (symbol.isNull()) {
+        return RVA_INVALID;
     }
-    return RVA_INVALID;
+    cursor = symbol;
+    const QString token = symbol.selectedText();
+    if (token.startsWith(QLatin1String("0x"), Qt::CaseInsensitive)) {
+        bool ok = false;
+        const RVA address = token.toULongLong(&ok, 16);
+        return ok ? address : RVA_INVALID;
+    }
+    {
+        RCoreLocked core = Core()->core();
+        const QByteArray name = token.toUtf8();
+        RAnalFunction *owner = r_anal_get_function_at(core->anal, displayedFunctionAddr);
+        if (owner && r_anal_function_get_var_byname(owner, name.constData())) {
+            return RVA_INVALID;
+        }
+        if (RFlagItem *flag = r_flag_get(core->flags, name.constData())) {
+            return flag->addr;
+        }
+        if (RAnalFunction *function = r_anal_get_function_byname(core->anal, name.constData())) {
+            return function->addr;
+        }
+    }
+    return symbolTarget(token, offset);
 }
 
 ut64 DecompilerWidget::offsetForPosition(size_t pos)
@@ -529,7 +535,7 @@ void DecompilerWidget::updateBreakpoints(RVA addr)
     if (!addressInRange(addr)) {
         return;
     }
-    setInfoForBreakpoints();
+    setInfoForBreakpoints(ui->textEdit->textCursor());
     QTextCursor cursor = ui->textEdit->textCursor();
     cursor.select(QTextCursor::Document);
     cursor.setCharFormat(QTextCharFormat());
@@ -540,30 +546,25 @@ void DecompilerWidget::updateBreakpoints(RVA addr)
     updateSelection();
 }
 
-void DecompilerWidget::setInfoForBreakpoints()
+void DecompilerWidget::setInfoForBreakpoints(const QTextCursor &cursor)
 {
     if (mCtxMenu->getIsTogglingBreakpoints()) {
         return;
     }
-    // Get the range of the line
-    QTextCursor cursorForLine = ui->textEdit->textCursor();
-    cursorForLine.movePosition(QTextCursor::StartOfLine);
-    size_t startPos = cursorForLine.position();
-    cursorForLine.movePosition(QTextCursor::EndOfLine);
-    size_t endPos = cursorForLine.position();
-    gatherBreakpointInfo(*code, startPos, endPos);
+    const QTextBlock block = cursor.block();
+    gatherBreakpointInfo(block.position(), block.position() + block.length() - 1);
 }
 
-void DecompilerWidget::gatherBreakpointInfo(RCodeMeta &codeDecompiled, size_t startPos, size_t endPos)
+void DecompilerWidget::gatherBreakpointInfo(size_t startPos, size_t endPos)
 {
     RVA firstOffset = RVA_MAX;
 #if R2_ABIVERSION >= 40
     RCodeMetaItem *annotation;
-    R_VEC_FOREACH(&codeDecompiled.annotations, annotation)
+    R_VEC_FOREACH(&code->annotations, annotation)
     {
 #else
     void *iter;
-    r_vector_foreach(&codeDecompiled.annotations, iter)
+    r_vector_foreach(&code->annotations, iter)
     {
         RCodeMetaItem *annotation = reinterpret_cast<RCodeMetaItem *>(iter);
 #endif
@@ -577,7 +578,7 @@ void DecompilerWidget::gatherBreakpointInfo(RCodeMeta &codeDecompiled, size_t st
         }
     }
     mCtxMenu->setFirstOffsetInLine(firstOffset);
-    QList<RVA> functionBreakpoints = Core()->getBreakpointsInFunction(decompiledFunctionAddr);
+    QList<RVA> functionBreakpoints = Core()->getBreakpointsInFunction(displayedFunctionAddr);
     QVector<RVA> offsetList;
     for (RVA bpOffset : functionBreakpoints) {
         size_t pos = positionForOffset(bpOffset);
@@ -618,17 +619,18 @@ void DecompilerWidget::doRefresh()
         return;
     }
 
+    if (currentDecompileTask) {
+        decompilationPending = true;
+        return;
+    }
+
     ui->progressLabel->setText(tr("Decompiling..."));
     ui->progressLabel->setVisible(false);
     ui->decompileButton->setVisible(false);
     ui->cancelButton->setVisible(false);
 
-    if (currentDecompileTask && currentDecompileTask->isRunning()) {
-        currentDecompileTask->interrupt();
-    }
-
     ui->textEdit->setExtraSelections({});
-    previousFunctionAddr = decompiledFunctionAddr;
+    previousFunctionAddr = displayedFunctionAddr;
     decompiledFunctionAddr = Core()->getFunctionStart(addr);
     updateWindowTitle();
     if (decompiledFunctionAddr == RVA_INVALID) {
@@ -640,8 +642,6 @@ void DecompilerWidget::doRefresh()
         updateSourceControls();
         return;
     }
-
-    mCtxMenu->setDecompiledFunctionAddress(decompiledFunctionAddr);
 
     if (dec->requiresManualTrigger() && !dec->hasCachedResult(decompiledFunctionAddr)
         && approvedDecompilationFunctionAddr != decompiledFunctionAddr) {
@@ -676,7 +676,6 @@ void DecompilerWidget::doRefresh()
     DecompileTask *task = new DecompileTask(dec, addr);
     AsyncTask::Ptr taskPtr(task);
     currentDecompileTask = taskPtr;
-    decompilerBusy = true;
 
     connect(
         task,
@@ -687,13 +686,18 @@ void DecompilerWidget::doRefresh()
             ui->decompileButton->setVisible(false);
             ui->cancelButton->setVisible(false);
 
-            RCodeMeta *cm = task->getCode();
+            RCodeMeta *result = task->takeCode();
             currentDecompileTask.clear();
-            decompilerBusy = false;
-            if (cm) {
-                this->decompilationFinished(cm);
+            if (decompilationPending) {
+                decompilationPending = false;
+                if (result) {
+                    r_codemeta_free(result);
+                }
+                doRefresh();
+            } else if (result) {
+                decompilationFinished(result);
             } else {
-                this->decompilationFinished(
+                setCode(
                     Decompiler::makeWarning(
                         tr("Cannot decompile at this address (Not a function?)")));
             }
@@ -706,7 +710,7 @@ void DecompilerWidget::doRefresh()
 void DecompilerWidget::refreshDecompiler()
 {
     doRefresh();
-    setInfoForBreakpoints();
+    setInfoForBreakpoints(ui->textEdit->textCursor());
 }
 
 QTextCursor DecompilerWidget::getCursorForAddress(RVA addr)
@@ -743,13 +747,11 @@ void DecompilerWidget::decompilationFinished(RCodeMeta *codeDecompiled)
     ui->decompileButton->setVisible(false);
     // per user request: never disable the decompiler selection combobox
 
-    mCtxMenu->setAnnotationHere(nullptr);
-    setCode(codeDecompiled);
+    setCode(codeDecompiled, decompiledFunctionAddr);
     updateSourceControls();
 
     Decompiler *dec = getCurrentDecompiler();
     QObject::disconnect(dec, &Decompiler::finished, this, &DecompilerWidget::decompilationFinished);
-    decompilerBusy = false;
 
     if (ui->textEdit->toPlainText().isEmpty()) {
         setCode(Decompiler::makeWarning(tr("Cannot decompile at this address (Not a function?)")));
@@ -766,7 +768,7 @@ void DecompilerWidget::decompilationFinished(RCodeMeta *codeDecompiled)
             QTextCursor cursor(block);
             cursor.setPosition(block.position() + qMin(cursorColumn, block.length() - 1));
             ui->textEdit->setTextCursor(cursor);
-            updateCursorContext();
+            updateCursorContext(ui->textEdit->textCursor());
             updateSelection();
             connectCursorPositionChanged(true);
         } else {
@@ -805,28 +807,120 @@ void DecompilerWidget::decompilationFinished(RCodeMeta *codeDecompiled)
     }
 }
 
-void DecompilerWidget::setAnnotationsAtCursor(size_t pos)
+void DecompilerWidget::setTokenAtCursor(const QTextCursor &cursor, RVA offset)
 {
-    RCodeMetaItem *annotationAtPos = nullptr;
+    using Token = DecompilerContextMenu::Token;
+    const size_t pos = cursor.position();
 #if R2_ABIVERSION >= 40
     RCodeMetaItem *annotation;
-    R_VEC_FOREACH(&this->code->annotations, annotation)
+    R_VEC_FOREACH(&code->annotations, annotation)
     {
 #else
     void *iter;
-    r_vector_foreach(&this->code->annotations, iter)
+    r_vector_foreach(&code->annotations, iter)
     {
         RCodeMetaItem *annotation = reinterpret_cast<RCodeMetaItem *>(iter);
 #endif
-        if (annotation->type == R_CODEMETA_TYPE_OFFSET
-            || annotation->type == R_CODEMETA_TYPE_SYNTAX_HIGHLIGHT || annotation->start > pos
-            || annotation->end <= pos) {
+        if (annotation->start > pos || annotation->end <= pos) {
             continue;
         }
-        annotationAtPos = annotation;
-        break;
+        if (r_codemeta_item_is_variable(annotation)) {
+            mCtxMenu->setToken(
+                Token{annotation->type, QString::fromUtf8(annotation->variable.name)});
+            return;
+        }
+        if (r_codemeta_item_is_reference(annotation)
+            && annotation->reference.offset != RVA_INVALID) {
+            QTextCursor range(cursor);
+            range.setPosition(static_cast<int>(annotation->start));
+            range.setPosition(static_cast<int>(annotation->end), QTextCursor::KeepAnchor);
+            const QString name = annotation->type == R_CODEMETA_TYPE_FUNCTION_NAME
+                                     ? QString::fromUtf8(annotation->reference.name)
+                                     : range.selectedText();
+            mCtxMenu->setToken(Token{annotation->type, name, annotation->reference.offset});
+            return;
+        }
     }
-    mCtxMenu->setAnnotationHere(annotationAtPos);
+
+    mCtxMenu->setToken(std::nullopt);
+    const QTextCursor symbol = symbolCursor(cursor);
+    if (symbol.isNull() || displayedFunctionAddr == RVA_INVALID) {
+        return;
+    }
+
+    const QString name = symbol.selectedText();
+    auto core = Core()->core();
+    const QByteArray utf8 = name.toUtf8();
+    RAnalFunction *owner = r_anal_get_function_at(core->anal, displayedFunctionAddr);
+    if (owner && r_anal_function_get_var_byname(owner, utf8.constData())) {
+        mCtxMenu->setToken(Token{R_CODEMETA_TYPE_LOCAL_VARIABLE, name});
+        return;
+    }
+    if (RAnalFunction *function = r_anal_get_function_byname(core->anal, utf8.constData())) {
+        mCtxMenu->setToken(Token{R_CODEMETA_TYPE_FUNCTION_NAME, name, function->addr});
+        return;
+    }
+    if (RFlagItem *flag = r_flag_get(core->flags, utf8.constData())) {
+        mCtxMenu->setToken(Token{R_CODEMETA_TYPE_GLOBAL_VARIABLE, name, flag->addr});
+        return;
+    }
+
+    if (name.startsWith(QLatin1String("0x"), Qt::CaseInsensitive)) {
+        bool ok = false;
+        const RVA address = name.toULongLong(&ok, 16);
+        if (!ok || address == RVA_INVALID || offset == RVA_INVALID) {
+            return;
+        }
+        // Numeric operands are editable only when analysis identifies them as references.
+        auto refs = outgoingXRefsCache.constFind(offset);
+        if (refs == outgoingXRefsCache.cend()) {
+            refs = outgoingXRefsCache.insert(offset, Core()->getXRefs(offset, false, false));
+        }
+        for (const XrefDescription &ref : refs.value()) {
+            if (ref.to != address) {
+                continue;
+            }
+            if (ref.type == QLatin1String("CALL")) {
+                if (RAnalFunction *function = r_anal_get_function_at(core->anal, address)) {
+                    mCtxMenu->setToken(
+                        Token{
+                            R_CODEMETA_TYPE_FUNCTION_NAME,
+                            QString::fromUtf8(function->name),
+                            address});
+                } else if (RFlagItem *flag = r_flag_get_i(core->flags, address)) {
+                    mCtxMenu->setToken(
+                        Token{R_CODEMETA_TYPE_GLOBAL_VARIABLE, QString::fromUtf8(flag->name), address});
+                } else {
+                    mCtxMenu->setToken(Token{R_CODEMETA_TYPE_FUNCTION_NAME, name, address});
+                }
+                return;
+            }
+            if (ref.type == QLatin1String("DATA") || ref.type == QLatin1String("STRING")) {
+                mCtxMenu->setToken(Token{R_CODEMETA_TYPE_GLOBAL_VARIABLE, name, address});
+                return;
+            }
+        }
+        return;
+    }
+
+    const RVA address = symbolTarget(name, offset);
+    if (address == RVA_INVALID) {
+        return;
+    }
+    const QString key = decompilerSymbolName(name);
+    RAnalFunction *function = r_anal_get_function_at(core->anal, address);
+    if (function && decompilerSymbolName(QString::fromUtf8(function->name)) == key) {
+        mCtxMenu->setToken(
+            Token{R_CODEMETA_TYPE_FUNCTION_NAME, QString::fromUtf8(function->name), address});
+    } else {
+        RFlagItem *flag = r_flag_get_i(core->flags, address);
+        if (flag
+            && (decompilerSymbolName(QString::fromUtf8(flag->name)) == key
+                || decompilerSymbolName(QString::fromUtf8(flag->realname)) == key)) {
+            mCtxMenu->setToken(
+                Token{R_CODEMETA_TYPE_GLOBAL_VARIABLE, QString::fromUtf8(flag->name), address});
+        }
+    }
 }
 
 void DecompilerWidget::decompilerSelected()
@@ -1224,7 +1318,7 @@ void DecompilerWidget::connectCursorPositionChanged(bool connectPositionChange)
 
 void DecompilerWidget::cursorPositionChanged()
 {
-    const RVA offset = updateCursorContext();
+    const RVA offset = updateCursorContext(ui->textEdit->textCursor());
     // Do not perform seeks along with the cursor while selecting multiple lines
     if (!ui->textEdit->textCursor().selectedText().isEmpty()) {
         return;
@@ -1239,13 +1333,16 @@ void DecompilerWidget::cursorPositionChanged()
     updateSelection();
 }
 
-RVA DecompilerWidget::updateCursorContext()
+RVA DecompilerWidget::updateCursorContext(const QTextCursor &cursor, bool resolveToken)
 {
-    const size_t pos = ui->textEdit->textCursor().position();
-    setAnnotationsAtCursor(pos);
-    setInfoForBreakpoints();
-    const RVA offset = offsetForPosition(pos);
+    setInfoForBreakpoints(cursor);
+    const RVA offset = offsetForPosition(cursor.position());
     mCtxMenu->setOffset(offset);
+    if (resolveToken) {
+        setTokenAtCursor(cursor, offset);
+    } else {
+        mCtxMenu->setToken(std::nullopt);
+    }
     return offset;
 }
 
@@ -1274,7 +1371,7 @@ void DecompilerWidget::updateCursorPosition()
     QTextCursor cursor = ui->textEdit->textCursor();
     cursor.setPosition(pos);
     ui->textEdit->setTextCursor(cursor);
-    updateCursorContext();
+    updateCursorContext(ui->textEdit->textCursor());
     updateSelection();
     connectCursorPositionChanged(true);
 }
@@ -1295,7 +1392,6 @@ void DecompilerWidget::updateSelection()
     // Highlight all the words in the document same as the current one
     cursor.select(QTextCursor::WordUnderCursor);
     QString searchString = cursor.selectedText();
-    mCtxMenu->setCurHighlightedWord(searchString);
     extraSelections.append(createSameWordsSelections(ui->textEdit, searchString));
 
     // Highlight matches from scr.highlight
@@ -1330,10 +1426,19 @@ void DecompilerWidget::colorsUpdatedSlot()
     setDecompilerSelections(ui->textEdit->extraSelections());
 }
 
-void DecompilerWidget::showDecompilerContextMenu(const QPoint &pt)
+void DecompilerWidget::showDecompilerContextMenu(const QContextMenuEvent &event)
 {
-    updateCursorContext();
-    mCtxMenu->exec(ui->textEdit->viewport()->mapToGlobal(pt));
+    if (event.reason() == QContextMenuEvent::Keyboard) {
+        updateCursorContext(ui->textEdit->textCursor());
+    } else {
+        const QPoint point = ui->textEdit->viewport()->mapFromGlobal(event.globalPos());
+        const QTextCursor character = cursorOnCharacter(point);
+        updateCursorContext(
+            character.isNull() ? ui->textEdit->cursorForPosition(point) : character,
+            !character.isNull());
+    }
+    mCtxMenu->exec(event.globalPos());
+    updateCursorContext(ui->textEdit->textCursor());
 }
 
 void DecompilerWidget::seekToReference()
@@ -1422,6 +1527,11 @@ void DecompilerWidget::refreshDecompilerHover()
 
 bool DecompilerWidget::eventFilter(QObject *obj, QEvent *event)
 {
+    if (event->type() == QEvent::ContextMenu
+        && (obj == ui->textEdit || obj == ui->textEdit->viewport())) {
+        showDecompilerContextMenu(*static_cast<QContextMenuEvent *>(event));
+        return true;
+    }
     if (event->type() == QEvent::Wheel && (obj == ui->textEdit || obj == ui->textEdit->viewport())) {
         QWheelEvent *wheelEvent = static_cast<QWheelEvent *>(event);
         if (wheelEvent->modifiers() & Qt::ControlModifier) {
@@ -1457,15 +1567,10 @@ bool DecompilerWidget::eventFilter(QObject *obj, QEvent *event)
             }
         }
         if (keyEvent->modifiers() == Qt::NoModifier && keyEvent->key() == Qt::Key_M) {
-            // Prepare context and compute offset for current decompiler line
-            size_t pos = ui->textEdit->textCursor().position();
-            setAnnotationsAtCursor(pos);
-            setInfoForBreakpoints();
-            ut64 offset = offsetForPosition(pos);
+            RVA offset = updateCursorContext(ui->textEdit->textCursor());
             if (offset == UT64_MAX) {
                 offset = this->currentOffset;
             }
-            mCtxMenu->setOffset(offset);
             ShortcutKeysDialog dlg(ShortcutKeysDialog::SetMark, offset, this);
             dlg.exec();
             return true;
@@ -1501,9 +1606,7 @@ bool DecompilerWidget::eventFilter(QObject *obj, QEvent *event)
             pressedTokenTarget = tokenTarget(cursor);
         }
         updateDecompilerHover(mouseEvent->pos(), mouseEvent->buttons());
-        if (mouseEvent->button() == Qt::RightButton && !ui->textEdit->textCursor().hasSelection()) {
-            ui->textEdit->setTextCursor(ui->textEdit->cursorForPosition(mouseEvent->pos()));
-            updateCursorContext();
+        if (mouseEvent->button() == Qt::RightButton) {
             return true;
         }
     }
@@ -1612,60 +1715,6 @@ bool DecompilerWidget::addressInRange(RVA addr)
         return true;
     }
     return false;
-}
-
-/**
- * Convert annotation ranges from byte offsets in utf8 used by RAnnotated code
- * to QString QChars used by QString and Qt text editor.
- * @param code - RAnnotated code with annotations that need to be modified
- * @return Decompiled code
- */
-static QString remapAnnotationOffsetsToQString(RCodeMeta &code)
-{
-// XXX this is slow as hell
-// XXX lets just disable it for now
-#if 1
-    QString text(code.code);
-#else
-    QByteArray bytes(code.code);
-    QString text;
-    text.reserve(bytes.size()); // not exact but a reasonable approximation
-    QTextStream stream(bytes);
-    stream.setCodec("UTF-8");
-    std::vector<size_t> offsets;
-    offsets.reserve(bytes.size());
-    offsets.push_back(0);
-    QChar singleChar;
-    while (!stream.atEnd()) {
-        stream >> singleChar;
-        if (singleChar == QChar('/')) {
-        }
-        text.append(singleChar);
-        offsets.push_back(stream.pos());
-    }
-    auto mapPos = [&](size_t pos) {
-        auto it = std::upper_bound(offsets.begin(), offsets.end(), pos);
-        if (it != offsets.begin()) {
-            --it;
-        }
-        return it - offsets.begin();
-    };
-
-#if R2_ABIVERSION >= 40
-    RCodeMetaItem *annotation;
-    R_VEC_FOREACH(&code.annotations, annotation)
-    {
-#else
-    void *iter;
-    r_vector_foreach(&code.annotations, iter)
-    {
-        RCodeMetaItem *annotation = reinterpret_cast<RCodeMetaItem *>(iter);
-#endif
-        annotation->start = mapPos(annotation->start);
-        annotation->end = mapPos(annotation->end);
-    }
-#endif
-    return text;
 }
 
 static bool hasCodeMetaSyntaxHighlights(RCodeMeta *code)
@@ -1897,8 +1946,14 @@ static RCodeMeta *copyCodeMetaWithColumns(
     return display;
 }
 
-void DecompilerWidget::setCode(RCodeMeta *newCode)
+void DecompilerWidget::setCode(RCodeMeta *newCode, RVA functionAddress)
 {
+    displayedFunctionAddr = functionAddress;
+    mCtxMenu->setDecompiledFunctionAddress(functionAddress);
+    if (functionAddress == RVA_INVALID) {
+        lowestOffsetInCode = RVA_MAX;
+        highestOffsetInCode = 0;
+    }
     symbolTargets.clear();
     outgoingXRefsCache.clear();
     symbolTargetsReady = false;
@@ -1912,7 +1967,6 @@ void DecompilerWidget::updateDisplayedCode(bool preserveFolds)
     hoveredToken = {};
     pressedTokenTarget = RVA_INVALID;
     connectCursorPositionChanged(false);
-    mCtxMenu->setAnnotationHere(nullptr);
     if (syntaxHighlighter) {
         syntaxHighlighter->setDocument(nullptr);
     }
@@ -1921,7 +1975,7 @@ void DecompilerWidget::updateDisplayedCode(bool preserveFolds)
             ? copyCodeMetaWithColumns(
                   sourceCode.get(), showAddressColumn, showDisassemblyColumn, disassemblyCache)
             : copyCodeMeta(sourceCode.get()));
-    QString text = remapAnnotationOffsetsToQString(*this->code);
+    const QString text = QString::fromUtf8(code->code);
     setHighlighter(hasCodeMetaSyntaxHighlights(this->code.get()));
 
     // To avoid invoking the highlighter's regex compilation while the
@@ -1930,7 +1984,7 @@ void DecompilerWidget::updateDisplayedCode(bool preserveFolds)
     // reattach and schedule a queued rehighlight. This minimizes the risk of
     // crashes in the regex engine during synchronous document updates.
     ui->textEdit->setDecompiledCode(text, QString::fromUtf8(sourceCode->code), preserveFolds);
-    updateCursorContext();
+    updateCursorContext(ui->textEdit->textCursor());
     connectCursorPositionChanged(true);
 
     if (syntaxHighlighter) {
@@ -1967,8 +2021,6 @@ void DecompilerWidget::refreshDisplayColumns()
     int horizontalPosition = ui->textEdit->horizontalScrollBar()->sliderPosition();
     int verticalPosition = ui->textEdit->verticalScrollBar()->sliderPosition();
     updateDisplayedCode();
-    setAnnotationsAtCursor(ui->textEdit->textCursor().position());
-    setInfoForBreakpoints();
     highlightPC();
     highlightBreakpoints();
     ui->textEdit->horizontalScrollBar()->setSliderPosition(horizontalPosition);
