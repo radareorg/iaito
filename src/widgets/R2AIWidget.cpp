@@ -502,7 +502,7 @@ void R2AIWidget::setupUI()
     toolsCheckBox = new QCheckBox(tr("Tools"), container);
     toolsCheckBox->setChecked(true);
     toolsCheckBox->setToolTip(
-        tr("Allow the model to receive read-only data from this session when it calls tools."));
+        tr("Allow the model to read session data and request radare2 commands for review."));
     contextButton = new QPushButton(container);
     contextButton->setToolTip(tr("Remove the pinned address"));
     sendButton = new QPushButton(tr("Send"), container);
@@ -601,7 +601,9 @@ R2AIWidget::TaskView *R2AIWidget::createTaskTab(const QString &title, bool selec
     QHBoxLayout *approvalButtons = new QHBoxLayout();
     approvalButtons->addStretch();
     view->declineButton = new QPushButton(tr("Decline"), approvalFrame);
+    view->approveButton = new QPushButton(tr("Run Tool"), approvalFrame);
     approvalButtons->addWidget(view->declineButton);
+    approvalButtons->addWidget(view->approveButton);
 
     approvalLayout->addWidget(view->approvalLabel);
     approvalLayout->addWidget(view->approvalDetails);
@@ -633,7 +635,12 @@ R2AIWidget::TaskView *R2AIWidget::createTaskTab(const QString &title, bool selec
     }
     updateTaskStatus(view);
 
-    connect(view->declineButton, &QPushButton::clicked, this, [this, view]() { declineTask(view); });
+    connect(view->declineButton, &QPushButton::clicked, this, [this, view]() {
+        reviewTask(view, false);
+    });
+    connect(view->approveButton, &QPushButton::clicked, this, [this, view]() {
+        reviewTask(view, true);
+    });
     return view;
 }
 
@@ -702,6 +709,7 @@ void R2AIWidget::resetTurn(TaskView *view)
     view->finished = false;
     view->ownsFrontendTools = false;
     view->submittedToolSequence = 0;
+    view->pendingToolSequence = 0;
     view->lastOutput.clear();
     view->lastError.clear();
     view->lastPendingToolCall.clear();
@@ -874,20 +882,27 @@ void R2AIWidget::onSendClicked()
         if (!Core()->getConfig("r2ai.auto.query").isNull()) {
             config.set("r2ai.auto.query", false);
         }
+        const bool commandToolAvailable = !Core()->getConfig("r2ai.async.r2cmd").isNull();
+        if (commandToolAvailable) {
+            config.set("r2ai.async.r2cmd", useTools);
+        }
         if (frontendToolsAvailable) {
             const QString tools = useTools ? frontendTools() : QStringLiteral("[]");
             config.set("r2ai.async.tools", tools);
             view->ownsFrontendTools = useTools && Core()->getConfig("r2ai.async.tools") == tools;
         }
         if (view->ownsFrontendTools) {
-            config.set(
-                "r2ai.system",
-                Core()->getConfig("r2ai.system")
-                    + QStringLiteral(
-                        " Use the advertised iaito tools to answer questions about "
-                        "the live session. Call iaito_r2cmd for i or aflc when the "
-                        "user asks for those radare2 commands. Show the tool output when the "
-                        "user asks to see it."));
+            QString systemPrompt = Core()->getConfig("r2ai.system")
+                                   + QStringLiteral(
+                                       " Use the advertised iaito tools for session context. "
+                                       "Use iaito_r2cmd for i and aflc. Show the tool output "
+                                       "when the user asks to see it.");
+            if (commandToolAvailable) {
+                systemPrompt += QStringLiteral(
+                    " Use r2cmd to run other radare2 commands needed for the request. "
+                    "Iaito will ask the user to review each r2cmd call before running it.");
+            }
+            config.set("r2ai.system", systemPrompt);
         }
         if (useTools && !view->ownsFrontendTools) {
             view->state = QStringLiteral("error");
@@ -1052,10 +1067,16 @@ void R2AIWidget::updateTaskFromJson(const QJsonObject &task)
 
     view->pendingTool = task.value(QStringLiteral("pending_tool")).toString();
     view->pendingToolArgs = task.value(QStringLiteral("pending_tool_args")).toString();
+    const double sequence = task.value(QStringLiteral("pending_tool_sequence")).toDouble();
+    const auto integer = sequence >= 1 && sequence <= 9007199254740991.0
+                             ? static_cast<quint64>(sequence)
+                             : 0;
+    view->pendingToolSequence = static_cast<double>(integer) == sequence ? integer : 0;
     const QString pendingToolCallKey = view->pendingTool.isEmpty()
                                            ? QString()
-                                           : QStringLiteral("%1\n%2\n%3")
+                                           : QStringLiteral("%1\n%2\n%3\n%4")
                                                  .arg(
+                                                     QString::number(view->pendingToolSequence),
                                                      task.value("pending_tool_call_id").toString(),
                                                      view->pendingTool,
                                                      view->pendingToolArgs);
@@ -1064,12 +1085,8 @@ void R2AIWidget::updateTaskFromJson(const QJsonObject &task)
         view->actionError.clear();
     }
     if (view->ownsFrontendTools && view->state == QLatin1String("wait-frontend")) {
-        const auto sequence = task.value(QStringLiteral("pending_tool_sequence")).toDouble();
-        const auto integer = sequence >= 1 && sequence <= 9007199254740991.0
-                                 ? static_cast<quint64>(sequence)
-                                 : 0;
-        if (integer && static_cast<double>(integer) == sequence) {
-            answerFrontendTool(view, integer);
+        if (view->pendingToolSequence) {
+            answerFrontendTool(view, view->pendingToolSequence);
         } else if (view->actionError.isEmpty()) {
             view->actionError = tr("r2ai did not provide a valid tool sequence.");
             appendMarkdown(view, view->actionError);
@@ -1184,9 +1201,13 @@ void R2AIWidget::updateApprovalPanel(TaskView *view)
     }
 
     const QString toolName = view->pendingTool.isEmpty() ? QStringLiteral("?") : view->pendingTool;
-    const QString label
-        = builtin ? tr("%1 is a radare2 tool request. Review it in the submitting client.")
-                  : tr("%1 is waiting for the frontend that submitted this task.");
+    const bool canApprove = builtin && !view->external && view->pendingToolSequence;
+    QString label = tr("%1 is waiting for the frontend that submitted this task.");
+    if (canApprove) {
+        label = tr("Run the %1 request below?");
+    } else if (builtin) {
+        label = tr("%1 is a radare2 tool request. Review it in the submitting client.");
+    }
     view->approvalLabel->setText(
         view->actionError.isEmpty() ? label.arg(toolName) : view->actionError);
     const QString details = toolDetailsText(view->pendingTool, view->pendingToolArgs);
@@ -1195,6 +1216,8 @@ void R2AIWidget::updateApprovalPanel(TaskView *view)
     }
     view->declineButton->setVisible(builtin);
     view->declineButton->setEnabled(!actionInProgress);
+    view->approveButton->setVisible(canApprove);
+    view->approveButton->setEnabled(!actionInProgress);
 }
 
 void R2AIWidget::captureContext(TaskView *view, RVA address)
@@ -1316,16 +1339,30 @@ void R2AIWidget::answerFrontendTool(TaskView *view, quint64 sequence)
     }
 }
 
-void R2AIWidget::declineTask(TaskView *view)
+void R2AIWidget::reviewTask(TaskView *view, bool approve)
 {
-    if (!view || view->taskId <= 0 || view->state != QLatin1String("wait-approve")) {
+    if (!view || view->taskId <= 0 || view->state != QLatin1String("wait-approve")
+        || (approve && (view->external || !view->pendingToolSequence))) {
         return;
     }
-    const QString command = QStringLiteral("r2ai -sn %1").arg(view->taskId);
-    const QString accepted = QStringLiteral("Declined task %1").arg(view->taskId);
-    if (runTaskAction(view, command, accepted)) {
-        pollAsyncTasks();
+    QString command = (approve ? QStringLiteral("r2ai -sy %1") : QStringLiteral("r2ai -sn %1"))
+                          .arg(view->taskId);
+    if (view->pendingToolSequence) {
+        command += QStringLiteral(" %1").arg(view->pendingToolSequence);
     }
+    const QString accepted = (approve ? QStringLiteral("Approved task %1")
+                                      : QStringLiteral("Declined task %1"))
+                                 .arg(view->taskId);
+    bool reviewed;
+    {
+        TempConfig config;
+        config.set("r2ai.auto.verbose", false);
+        reviewed = runTaskAction(view, command, accepted);
+    }
+    if (reviewed && approve) {
+        Core()->triggerRefreshAll();
+    }
+    pollAsyncTasks();
 }
 
 void R2AIWidget::interruptTask(TaskView *view)

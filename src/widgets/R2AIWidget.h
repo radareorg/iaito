@@ -56,6 +56,7 @@ private:
         bool finished = false;
         bool ownsFrontendTools = false;
         quint64 submittedToolSequence = 0;
+        quint64 pendingToolSequence = 0;
         QString title;
         QString state;
         QString draft;
@@ -81,6 +82,7 @@ private:
         QLabel *approvalLabel = nullptr;
         QPlainTextEdit *approvalDetails = nullptr;
         QPushButton *declineButton = nullptr;
+        QPushButton *approveButton = nullptr;
     };
 
     void setupUI();
@@ -107,7 +109,7 @@ private:
     void captureContext(TaskView *view, RVA address);
     QString frontendToolResult(const TaskView &view) const;
     void answerFrontendTool(TaskView *view, quint64 sequence);
-    void declineTask(TaskView *view);
+    void reviewTask(TaskView *view, bool approve);
     void interruptTask(TaskView *view);
     bool runTaskAction(TaskView *view, const QString &command, const QString &expected);
 
