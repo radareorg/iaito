@@ -278,6 +278,7 @@ struct DisassemblyLine
     RVA offset = 0;
     QString text;
     RVA arrow = 0;
+    QColor background;
 };
 
 struct BinClassBaseClassDescription

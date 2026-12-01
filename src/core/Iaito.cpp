@@ -57,6 +57,7 @@ R_JSON_KEY(addr);
 R_JSON_KEY(addrs);
 R_JSON_KEY(addr_end);
 R_JSON_KEY(arrow);
+R_JSON_KEY(background);
 R_JSON_KEY(baddr);
 R_JSON_KEY(bind);
 R_JSON_KEY(blocks);
@@ -5467,6 +5468,7 @@ QList<DisassemblyLine> IaitoCore::disassembleLines(RVA offset, int lines)
         DisassemblyLine line;
         line.offset = getOffsetOrAddr(object);
         line.text = ansiEscapeToHtml(object[RJsonKey::text].toString());
+        line.background = QColor(object[RJsonKey::background].toString());
 
         const auto &arrow = object[RJsonKey::arrow];
         line.arrow = arrow.isNull() || arrow.isUndefined() ? RVA_INVALID

@@ -7,6 +7,7 @@
 #include <QFontDatabase>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QScopeGuard>
 #include <QScreen>
 #include <QScrollBar>
 #include <QSettings>
@@ -95,6 +96,7 @@ private slots:
         Core()->cmd("f header_flag 1 @ 0x1000");
         Core()->cmd("f interior_flag 1 @ 0x1004");
         Core()->cmd("f outside_flag 1 @ 0x1020");
+        Core()->cmd("axC 0x1000 @ 0x1100");
     }
 
     void immediateBaseMenuAlwaysVisible()
@@ -174,6 +176,8 @@ private slots:
             .set("asm.flags", true)
             .set("asm.flags.inline", false)
             .set("asm.var", true)
+            .set("asm.comments", true)
+            .set("asm.xrefs", true)
             .set("asm.lines", false)
             .set("scr.color", COLOR_MODE_16M);
 
@@ -184,14 +188,20 @@ private slots:
         QVERIFY(QTest::qWaitForWindowExposed(&widget));
         auto *edit = qobject_cast<DisassemblyTextEdit *>(widget.getTextWidget());
         QVERIFY(edit);
+        const QString savedFunctionBackground = Core()->cmd("ec*~^ec fcnbg").trimmed();
+        if (savedFunctionBackground.isEmpty()) {
+            QSKIP("radare2 does not support the fcnbg palette key");
+        }
+        const auto restoreFunctionBackground = qScopeGuard([&] { Core()->cmd(savedFunctionBackground); });
+        const QColor headerColor(QStringLiteral("#273043"));
+        Core()->cmd("ec fcnbg rgb:273043");
         const auto listing = Core()->disassembleLines(0xffc, 300);
         widget.getSeekable()->seek(0x1004);
         widget.showListing(listing, 0);
 
-        QColor headerColor = ConfigColor("lineHighlight");
-        headerColor.setAlpha(headerColor.alpha() / 2);
         const auto verifyBackgrounds = [&]() {
             bool flag = false;
+            bool xref = false;
             bool signature = false;
             bool arguments = false;
             bool instruction = false;
@@ -205,10 +215,11 @@ private slots:
                                           || text.contains("args:") || text.contains("vars:")
                                           || text.contains("rg:") || text.contains("bp:")
                                           || text.contains("sp:");
-                if (text.contains("header_flag") || text.contains("header_function")
-                    || argumentLine) {
+                const bool xrefLine = text.contains("CALL XREF from");
+                flag |= text.contains("header_flag");
+                if (xrefLine || text.contains("header_function") || argumentLine) {
                     QCOMPARE(background.color(), headerColor);
-                    flag |= text.contains("header_flag");
+                    xref |= xrefLine;
                     signature |= text.contains("header_function");
                     arguments |= argumentLine;
                 } else {
@@ -219,6 +230,7 @@ private slots:
                 }
             }
             QVERIFY(flag);
+            QVERIFY(xref);
             QVERIFY(signature);
             QVERIFY2(arguments, qPrintable(edit->toPlainText()));
             QVERIFY(instruction);
@@ -253,6 +265,12 @@ private slots:
         verifyBackgrounds();
         widget.showListing(listing, 0);
         verifyBackgrounds();
+
+        Core()->cmd("ec fcnbg none");
+        widget.rebuildListing(Core()->disassembleLines(0xffc, 300), 0);
+        const QTextCursor header = edit->document()->find("header_function");
+        QVERIFY(!header.isNull());
+        QCOMPARE(header.blockFormat().background().style(), Qt::NoBrush);
     }
 
     void scrollRepaint_data()
