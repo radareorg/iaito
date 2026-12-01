@@ -1,9 +1,12 @@
 #include "common/Configuration.h"
 #include "common/TempConfig.h"
 #include "core/Iaito.h"
+#include "menus/DisassemblyContextMenu.h"
 #include "widgets/DisassemblyWidget.h"
 
 #include <QFontDatabase>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QScreen>
 #include <QScrollBar>
 #include <QSettings>
@@ -92,6 +95,52 @@ private slots:
         Core()->cmd("f header_flag 1 @ 0x1000");
         Core()->cmd("f interior_flag 1 @ 0x1004");
         Core()->cmd("f outside_flag 1 @ 0x1020");
+    }
+
+    void immediateBaseMenuForAvrBranches()
+    {
+        TempConfig config;
+        // Save the bit width before changing the architecture, which can reset it.
+        config.set("asm.bits", Core()->getConfig("asm.bits"))
+            .set("asm.arch", "avr")
+            .set("asm.bits", 8);
+        Core()->cmd("wx 03d002c0fdef000000100000 @ 0x800");
+
+        QWidget parent;
+        DisassemblyContextMenu menu(&parent, nullptr);
+        QMenu *baseMenu = nullptr;
+        for (auto *submenu : menu.findChildren<QMenu *>()) {
+            if (submenu->title() == QStringLiteral("Set immediate base to...")) {
+                baseMenu = submenu;
+                break;
+            }
+        }
+        QVERIFY(baseMenu);
+        QAction *decimal = nullptr;
+        for (auto *action : baseMenu->actions()) {
+            if (action->text() == QStringLiteral("Decimal")) {
+                decimal = action;
+                break;
+            }
+        }
+        QVERIFY(decimal);
+
+        const QStringList expected = {"rcall 2056", "rjmp 2056", "ldi r31, 253"};
+        for (int i = 0; i < expected.size(); ++i) {
+            const RVA address = 0x800 + i * 2;
+            menu.setOffset(address);
+            QVERIFY(QMetaObject::invokeMethod(&menu, "aboutToShow", Qt::DirectConnection));
+            QVERIFY(baseMenu->menuAction()->isVisible());
+            decimal->trigger();
+            const auto instruction
+                = Core()->cmdj("pdj 1 @ " + RAddressString(address)).array().at(0);
+            QCOMPARE(instruction.toObject().value("disasm").toString(), expected.at(i));
+        }
+        for (RVA address : {0x806, 0x808}) { // nop and cpse (implicit skip target)
+            menu.setOffset(address);
+            QVERIFY(QMetaObject::invokeMethod(&menu, "aboutToShow", Qt::DirectConnection));
+            QVERIFY(!baseMenu->menuAction()->isVisible());
+        }
     }
 
     void functionHeaderBackground_data()

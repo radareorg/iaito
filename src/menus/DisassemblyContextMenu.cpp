@@ -1003,12 +1003,14 @@ void DisassemblyContextMenu::updateAddressVisibilityAction()
 
 void DisassemblyContextMenu::aboutToShowSlot()
 {
-    // check if set immediate base menu makes sense
-    QJsonObject instObject
-        = Core()->cmdj("aoj @ " + QString::number(offset)).array().first().toObject();
-    auto keys = instObject.keys();
-    bool immBase = keys.contains("val") || keys.contains("ptr");
-    setBaseMenu->menuAction()->setVisible(immBase);
+    const QJsonObject instObject
+        = Core()->cmdj("aoj @ " + QString::number(offset)).array().at(0).toObject();
+    const QString type = instObject["type"].toString();
+    // Radare2 reports the immediate operand of direct jumps and calls as a jump target.
+    const bool hasImmediateTarget = instObject.contains("jump")
+                                    && (type == "jmp" || type == "call");
+    setBaseMenu->menuAction()->setVisible(
+        instObject.contains("val") || instObject.contains("ptr") || hasImmediateTarget);
     setBitsMenu->menuAction()->setVisible(true);
     // Populate "Relative to" submenu with asm.addr.relto options
     relativeToMenu->clear();
