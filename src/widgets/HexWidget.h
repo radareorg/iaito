@@ -587,6 +587,7 @@ private:
     QAction *actionCopy;
     QAction *actionCopyAddress;
     QAction *actionCopyAsCString;
+    QAction *actionFlag;
     QAction *actionSelectRange;
     QAction *actionSyncSelections;
     QList<QAction *> actionsWriteString;
@@ -604,7 +605,6 @@ private:
 
     enum class MenuIcon {
         Copy,
-        Insert,
         Edit,
         Selection,
         Flag,
@@ -624,26 +624,22 @@ private:
 
     struct HexContextInfo
     {
-        QPoint localPoint;
-        uint64_t clickedAddress;
-        bool clickedInHexArea;
-        bool clickedInAsciiArea;
+        bool onBytes;
         bool hasSelection;
-        bool clickedInsideSelection;
-        uint64_t effectiveAddress;
-        uint64_t effectiveSize;
+        RVA effectiveAddress;
+        RVA effectiveSize;
     };
 
-    HexContextInfo makeContextInfo(const QPoint &pt) const;
+    HexContextInfo makeContextInfo(const QPoint &pt, bool keyboard) const;
     QIcon makeMenuIcon(MenuIcon icon, const QColor &color) const;
     void setActionIcon(QAction *action, MenuIcon icon, const QColor &color);
     void setMenuIcon(QMenu *menu, MenuIcon icon, const QColor &color);
 
-    QMenu *buildCopyMenu(QMenu *parent, const HexContextInfo &ctx);
-    QMenu *buildInsertMenu(QMenu *parent);
+    void addCopyActions(QMenu *parent, const HexContextInfo &ctx);
+    void addWriteMenu(QMenu *parent);
     void addFlagAction(QMenu *parent, const HexContextInfo &ctx);
-    QMenu *buildSelectionFlagsMenu(QMenu *parent, const HexContextInfo &ctx);
-    QMenu *buildViewFormatMenu(QMenu *parent);
+    void addSelectionActions(QMenu *parent, const HexContextInfo &ctx);
+    void addViewOptionsMenu(QMenu *parent);
     void addSyncOffsetActions(QMenu *parent);
 
     std::unique_ptr<AbstractData> oldData;

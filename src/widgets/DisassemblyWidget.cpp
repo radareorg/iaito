@@ -291,7 +291,7 @@ DisassemblyWidget::DisassemblyWidget(MainWindow *main)
     connect(exceptionBar, &ExceptionBar::seekRequested, this, [this](quint64 address) {
         seekable->seek(address);
     });
-    exceptionMenu = mCtxMenu->addMenu(tr("Exception handlers"));
+    exceptionMenu = mCtxMenu->analysisOptionsMenu()->addMenu(tr("Exception Handlers"));
     auto *containerLayout = new QHBoxLayout;
     outerLayout->addLayout(containerLayout, 1);
     containerLayout->setContentsMargins(0, 0, 0, 0);
@@ -440,8 +440,7 @@ DisassemblyWidget::DisassemblyWidget(MainWindow *main)
     // Connect copyBytes signal to slot for copying raw instruction bytes
     connect(mCtxMenu, &DisassemblyContextMenu::copyBytes, this, &DisassemblyWidget::copyBytes);
 
-    mCtxMenu->addSeparator();
-    mCtxMenu->addAction(&syncAction);
+    mCtxMenu->viewOptionsMenu()->addAction(&syncAction);
     connect(seekable, &IaitoSeekable::seekableSeekChanged, this, &DisassemblyWidget::on_seekChanged);
     connect(
         mDisasTextEdit,
@@ -455,7 +454,7 @@ DisassemblyWidget::DisassemblyWidget(MainWindow *main)
         this,
         &DisassemblyWidget::updateContextMenuState);
     mCtxMenu->registerFlagShortcut();
-    auto *followAction = new QAction(tr("Follow reference"), this);
+    auto *followAction = new QAction(tr("Go to Reference"), this);
     ShortcutMgr()->bindAction("disasm.jumpToOffset", followAction);
     followAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     followAction->setAutoRepeat(false);
@@ -467,7 +466,7 @@ DisassemblyWidget::DisassemblyWidget(MainWindow *main)
     connect(followAction, &QAction::triggered, this, [this]() {
         jumpToOffsetUnderCursor(mDisasTextEdit->textCursor());
     });
-    mCtxMenu->insertAction(mCtxMenu->actions().first(), followAction);
+    mCtxMenu->addNavigationAction(followAction);
     addActions(mCtxMenu->actions());
 
 #define ADD_ACTION(id, ctx, slot) \

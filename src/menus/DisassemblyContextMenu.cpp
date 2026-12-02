@@ -34,7 +34,6 @@ DisassemblyContextMenu::DisassemblyContextMenu(
     , offset(0)
     , selectionStart(RVA_INVALID)
     , selectionByteCount(0)
-    , canCopy(false)
     , mainWindow(mainWindow)
     , viewType(viewType)
     , actionEditInstruction(this)
@@ -55,8 +54,7 @@ DisassemblyContextMenu::DisassemblyContextMenu(
     , actionEditFunction(this)
     , actionRename(this)
     , actionFlag(this)
-    , actionAddFlagAtRef(this)
-    , actionEditFlagAtRef(this)
+    , actionFlagAtRef(this)
     , actionSetFunctionVarTypes(this)
     , actionXRefs(this)
     , actionXRefsForVariables(this)
@@ -103,31 +101,30 @@ DisassemblyContextMenu::DisassemblyContextMenu(
     const QColor copyColor(56, 142, 60);
     const QColor viewColor(191, 128, 32);
 
+    initAction(&actionRename, tr("Rename..."), SLOT(on_actionRename_triggered()), getRenameSequence());
+    setActionIcon(&actionRename, MenuIcon::Rename, annotationColor);
+    addAction(&actionRename);
+
     initAction(
         &actionAddComment,
-        tr("Add / Edit Comment"),
+        tr("Add Comment"),
         SLOT(on_actionAddComment_triggered()),
         getCommentSequence());
     setActionIcon(&actionAddComment, MenuIcon::Comment, annotationColor);
     addAction(&actionAddComment);
 
     initAction(
-        &actionEditAnnotation,
-        tr("Add / Edit Annotation"),
-        SLOT(on_actionEditAnnotation_triggered()));
-    setActionIcon(&actionEditAnnotation, MenuIcon::Edit, annotationColor);
-    addAction(&actionEditAnnotation);
-
-    addFlagActions();
+        &actionAnalyzeFunction,
+        tr("Analyze Function"),
+        SLOT(on_actionAnalyzeFunction_triggered()),
+        getDefineNewFunctionSequence());
+    setActionIcon(&actionAnalyzeFunction, MenuIcon::Function, analysisColor);
+    addAction(&actionAnalyzeFunction);
 
     addSeparator();
 
-    buildRepresentationMenu();
-    setMenuIcon(representationMenu, MenuIcon::View, viewColor);
-
-    addSetAsMenu();
-
-    addEditMenu();
+    buildNavigationMenu();
+    addSeparator();
 
     buildCopyMenu();
     setMenuIcon(copyMenu, MenuIcon::Copy, copyColor);
@@ -136,13 +133,17 @@ DisassemblyContextMenu::DisassemblyContextMenu(
 
     buildAnalysisMenu();
     setMenuIcon(analysisMenu, MenuIcon::Analysis, analysisColor);
-    insertAction(actions().first(), &actionAnalyzeFunction);
+    addSetAsMenu();
+
+    addEditMenu();
+    buildRepresentationMenu();
+    setMenuIcon(representationMenu, MenuIcon::View, viewColor);
 
     buildDebugMenu();
     setMenuIcon(debugMenu, MenuIcon::Debug, debugColor);
 
     if (mainWindow) {
-        QAction *askAi = addAction(tr("Ask AI About This Address…"));
+        QAction *askAi = analysisMenu->addAction(tr("Ask AI About Address…"));
         connect(askAi, &QAction::triggered, this, [this]() {
             this->mainWindow->focusAiPrompt(offset);
         });
@@ -156,6 +157,7 @@ DisassemblyContextMenu::DisassemblyContextMenu(
         this, &DisassemblyContextMenu::aboutToHide, this, &DisassemblyContextMenu::aboutToHideSlot);
 
     registerActionShortcuts();
+    setCanCopy(false);
 }
 
 void DisassemblyContextMenu::registerActionShortcuts()
@@ -187,6 +189,11 @@ void DisassemblyContextMenu::registerFlagShortcut()
 }
 
 DisassemblyContextMenu::~DisassemblyContextMenu() {}
+
+void DisassemblyContextMenu::addNavigationAction(QAction *action)
+{
+    insertAction(&actionXRefs, action);
+}
 
 QIcon DisassemblyContextMenu::makeMenuIcon(MenuIcon icon, const QColor &color) const
 {
@@ -300,52 +307,41 @@ void DisassemblyContextMenu::setMenuIcon(QMenu *menu, MenuIcon icon, const QColo
 
 void DisassemblyContextMenu::buildNavigationMenu()
 {
-    initAction(&showInSubmenu, tr("Follow in ..."), nullptr);
+    initAction(
+        &actionXRefs,
+        tr("Cross-References..."),
+        SLOT(on_actionXRefs_triggered()),
+        getXRefSequence());
+    setActionIcon(&actionXRefs, MenuIcon::XRefs, QColor(0, 137, 190));
+    addAction(&actionXRefs);
+
+    initAction(&showInSubmenu, tr("Show In"));
+    setActionIcon(&showInSubmenu, MenuIcon::Navigation, QColor(103, 80, 164));
+    showInSubmenu.setVisible(mainWindow != nullptr);
+    addAction(&showInSubmenu);
 }
 
 void DisassemblyContextMenu::buildAnalysisMenu()
 {
     analysisMenu = addMenu(tr("Analysis"));
 
-    initAction(&actionXRefs, tr("Show X-Refs"), SLOT(on_actionXRefs_triggered()), getXRefSequence());
-    setActionIcon(&actionXRefs, MenuIcon::XRefs, QColor(0, 137, 190));
-    analysisMenu->addAction(&actionXRefs);
-
-    analysisMenu->addSeparator();
-
-    initAction(
-        &actionAnalyzeFunction,
-        tr("Analyze function"),
-        SLOT(on_actionAnalyzeFunction_triggered()),
-        getDefineNewFunctionSequence());
-    setActionIcon(&actionAnalyzeFunction, MenuIcon::Function, QColor(0, 137, 190));
-
-    initAction(
-        &actionDeleteFunction,
-        tr("Undefine function"),
-        SLOT(on_actionDeleteFunction_triggered()),
-        getUndefineFunctionSequence());
-    analysisMenu->addAction(&actionDeleteFunction);
-
     initAction(
         &actionEditFunction,
-        tr("Function details..."),
+        tr("Function Details..."),
         SLOT(on_actionEditFunction_triggered()),
         getEditFunctionSequence());
     analysisMenu->addAction(&actionEditFunction);
 
-    analysisMenu->addSeparator();
-
     initAction(
         &actionSetFunctionVarTypes,
-        tr("Re-type Local Variables"),
+        tr("Edit Variables..."),
         SLOT(on_actionSetFunctionVarTypes_triggered()),
         getRetypeSequence());
     analysisMenu->addAction(&actionSetFunctionVarTypes);
 
     initAction(
         &actionXRefsForVariables,
-        tr("X-Refs for local variables"),
+        tr("Variable Cross-References..."),
         SLOT(on_actionXRefsForVariables_triggered()),
         QKeySequence(Qt::SHIFT | Qt::Key_X));
     setActionIcon(&actionXRefsForVariables, MenuIcon::XRefs, QColor(0, 137, 190));
@@ -358,6 +354,15 @@ void DisassemblyContextMenu::buildAnalysisMenu()
         getLinkTypeSequence());
     setActionIcon(&actionLinkType, MenuIcon::Analysis, QColor(0, 137, 190));
     analysisMenu->addAction(&actionLinkType);
+
+    analysisMenu->addSeparator();
+
+    initAction(
+        &actionDeleteFunction,
+        tr("Undefine Function"),
+        SLOT(on_actionDeleteFunction_triggered()),
+        getUndefineFunctionSequence());
+    analysisMenu->addAction(&actionDeleteFunction);
 }
 
 void DisassemblyContextMenu::buildDebugMenu()
@@ -371,90 +376,63 @@ void DisassemblyContextMenu::buildDebugMenu()
     setActionIcon(&actionSetProgramCounter, MenuIcon::Debug, QColor(216, 88, 64));
     debugMenu->addAction(&actionSetProgramCounter);
 
-    initAction(&actionContinueUntil, tr("Run to here"), SLOT(on_actionContinueUntil_triggered()));
+    initAction(&actionContinueUntil, tr("Run to Here"), SLOT(on_actionContinueUntil_triggered()));
     debugMenu->addAction(&actionContinueUntil);
 }
 
 void DisassemblyContextMenu::buildCopyMenu()
 {
-    copyMenu = addMenu(tr("Copy"));
+    const QColor copyColor(56, 142, 60);
+    initAction(&actionCopy, tr("Copy Selection"), SLOT(on_actionCopy_triggered()), getCopySequence());
+    setActionIcon(&actionCopy, MenuIcon::Copy, copyColor);
+    addAction(&actionCopy);
 
     initAction(
         &actionCopyAddr,
-        tr("Address"),
+        tr("Copy Address"),
         SLOT(on_actionCopyAddr_triggered()),
         getCopyAddressSequence());
-    setActionIcon(&actionCopyAddr, MenuIcon::Copy, QColor(56, 142, 60));
-    copyMenu->addAction(&actionCopyAddr);
+    setActionIcon(&actionCopyAddr, MenuIcon::Copy, copyColor);
+    addAction(&actionCopyAddr);
+
+    copyMenu = addMenu(tr("Copy As"));
 
     initAction(&actionCopyInstruction, tr("Instruction"), SLOT(on_actionCopyInstruction_triggered()));
     copyMenu->addAction(&actionCopyInstruction);
 
     initAction(
         &actionCopyInstructionBytes,
-        tr("Instruction bytes"),
+        tr("Instruction Bytes"),
         SLOT(on_actionCopyInstructionBytes_triggered()));
     copyMenu->addAction(&actionCopyInstructionBytes);
 
     initAction(
         &actionCopyFunctionDisasm,
-        tr("Function disassembly"),
+        tr("Function Disassembly"),
         SLOT(on_actionCopyFunctionDisasm_triggered()));
     copyMenu->addAction(&actionCopyFunctionDisasm);
 
     initAction(
         &actionCopyFunctionBytes,
-        tr("Function bytes"),
+        tr("Function Bytes"),
         SLOT(on_actionCopyFunctionBytes_triggered()));
     copyMenu->addAction(&actionCopyFunctionBytes);
 
-    copyMenu->addSeparator();
-
-    initAction(&actionCopyDeepLink, tr("Deep link"), SLOT(on_actionCopyDeepLink_triggered()));
-    setActionIcon(&actionCopyDeepLink, MenuIcon::Copy, QColor(56, 142, 60));
-    copyMenu->addAction(&actionCopyDeepLink);
-
-    copySeparator = copyMenu->addSeparator();
-
-    initAction(&actionCopy, tr("Selection"), SLOT(on_actionCopy_triggered()), getCopySequence());
-    copyMenu->addAction(&actionCopy);
-
-    initAction(&actionCopyBytes, tr("Selection bytes"), SLOT(on_actionCopyBytes_triggered()));
+    initAction(&actionCopyBytes, tr("Selection Bytes"), SLOT(on_actionCopyBytes_triggered()));
     copyMenu->addAction(&actionCopyBytes);
+
+    copyMenu->addSeparator();
+    initAction(
+        &actionCopyDeepLink, tr("Link to Instruction"), SLOT(on_actionCopyDeepLink_triggered()));
+    setActionIcon(&actionCopyDeepLink, MenuIcon::Copy, copyColor);
+    copyMenu->addAction(&actionCopyDeepLink);
 }
 
 void DisassemblyContextMenu::buildRepresentationMenu()
 {
-    representationMenu = addMenu(tr("View"));
+    representationMenu = addMenu(tr("View Options"));
 
-    buildNavigationMenu();
-    setActionIcon(&showInSubmenu, MenuIcon::Navigation, QColor(103, 80, 164));
-    representationMenu->addAction(&showInSubmenu);
-    representationMenu->addSeparator();
-
-    addSetBaseMenu();
-    addSetBitsMenu();
-    addSetColorMenu();
-
-    actionToggleSelectionSync.setText(tr("Sync selections"));
-    actionToggleSelectionSync.setCheckable(true);
-    actionToggleSelectionSync.setChecked(Config()->getAddressRangeSelectionSyncEnabled());
-    setActionIcon(&actionToggleSelectionSync, MenuIcon::Navigation, QColor(191, 128, 32));
-    representationMenu->addAction(&actionToggleSelectionSync);
-    connect(&actionToggleSelectionSync, &QAction::toggled, this, [](bool checked) {
-        Config()->setAddressRangeSelectionSyncEnabled(checked);
-    });
-    connect(
-        Config(),
-        &Configuration::addressRangeSelectionSyncEnabledChanged,
-        this,
-        [this](bool enabled) {
-            actionToggleSelectionSync.blockSignals(true);
-            actionToggleSelectionSync.setChecked(enabled);
-            actionToggleSelectionSync.blockSignals(false);
-        });
-
-    actionToggleAddresses.setText(tr("Show addresses"));
+    actionToggleAddresses.setText(tr("Show Addresses"));
     actionToggleAddresses.setCheckable(true);
     updateAddressVisibilityAction();
     setActionIcon(&actionToggleAddresses, MenuIcon::View, QColor(191, 128, 32));
@@ -475,7 +453,7 @@ void DisassemblyContextMenu::buildRepresentationMenu()
         this,
         &DisassemblyContextMenu::updateAddressVisibilityAction);
 
-    actionToggleBBLines.setText(tr("Basic Block boundaries"));
+    actionToggleBBLines.setText(tr("Basic Block Boundaries"));
     actionToggleBBLines.setCheckable(true);
     actionToggleBBLines.setChecked(Config()->getConfigBool("asm.lines.bb"));
     setActionIcon(&actionToggleBBLines, MenuIcon::View, QColor(191, 128, 32));
@@ -485,7 +463,7 @@ void DisassemblyContextMenu::buildRepresentationMenu()
         Core()->triggerAsmOptionsChanged();
     });
 
-    actionToggleFcnLines.setText(tr("Function boundaries"));
+    actionToggleFcnLines.setText(tr("Function Boundaries"));
     actionToggleFcnLines.setCheckable(true);
     actionToggleFcnLines.setChecked(Config()->getConfigBool("asm.lines.fcn"));
     setActionIcon(&actionToggleFcnLines, MenuIcon::View, QColor(191, 128, 32));
@@ -495,7 +473,7 @@ void DisassemblyContextMenu::buildRepresentationMenu()
         Core()->triggerAsmOptionsChanged();
     });
 
-    actionToggleXRefs.setText(tr("Show x-refs"));
+    actionToggleXRefs.setText(tr("Show Cross-References"));
     actionToggleXRefs.setCheckable(true);
     actionToggleXRefs.setChecked(Config()->getConfigBool("asm.xrefs"));
     setActionIcon(&actionToggleXRefs, MenuIcon::XRefs, QColor(191, 128, 32));
@@ -505,7 +483,7 @@ void DisassemblyContextMenu::buildRepresentationMenu()
         Core()->triggerAsmOptionsChanged();
     });
 
-    actionToggleVarSummary.setText(tr("Variables summary"));
+    actionToggleVarSummary.setText(tr("Variable Summary"));
     actionToggleVarSummary.setCheckable(true);
     actionToggleVarSummary.setChecked(Config()->getConfigBool("asm.var.summary"));
     setActionIcon(&actionToggleVarSummary, MenuIcon::View, QColor(191, 128, 32));
@@ -515,7 +493,12 @@ void DisassemblyContextMenu::buildRepresentationMenu()
         Core()->triggerAsmOptionsChanged();
     });
 
-    structureOffsetMenu = representationMenu->addMenu(tr("Structure offset"));
+    representationMenu->addSeparator();
+    addSetBaseMenu();
+    addSetBitsMenu();
+    addSetColorMenu();
+
+    structureOffsetMenu = representationMenu->addMenu(tr("Structure Offset"));
     setMenuIcon(structureOffsetMenu, MenuIcon::View, QColor(191, 128, 32));
     connect(
         structureOffsetMenu,
@@ -523,7 +506,7 @@ void DisassemblyContextMenu::buildRepresentationMenu()
         this,
         &DisassemblyContextMenu::on_actionStructureOffsetMenu_triggered);
 
-    relativeToMenu = representationMenu->addMenu(tr("Relative to"));
+    relativeToMenu = representationMenu->addMenu(tr("Address Relative To"));
     setMenuIcon(relativeToMenu, MenuIcon::View, QColor(191, 128, 32));
     connect(
         relativeToMenu,
@@ -531,23 +514,42 @@ void DisassemblyContextMenu::buildRepresentationMenu()
         this,
         &DisassemblyContextMenu::on_actionRelativeTo_triggered);
 
-    addrBaseMenu = representationMenu->addMenu(tr("Address base"));
+    addrBaseMenu = representationMenu->addMenu(tr("Address Base"));
     setMenuIcon(addrBaseMenu, MenuIcon::View, QColor(191, 128, 32));
     connect(
         addrBaseMenu, &QMenu::triggered, this, &DisassemblyContextMenu::on_actionAddrBase_triggered);
 
     initAction(
         &actionDisplayOptions,
-        tr("Disassembly options"),
+        tr("Disassembly Settings..."),
         SLOT(on_actionDisplayOptions_triggered()),
         getDisplayOptionsSequence());
     representationMenu->addAction(&actionDisplayOptions);
+
+    representationMenu->addSeparator();
+    actionToggleSelectionSync.setText(tr("Sync Selections"));
+    actionToggleSelectionSync.setCheckable(true);
+    actionToggleSelectionSync.setChecked(Config()->getAddressRangeSelectionSyncEnabled());
+    setActionIcon(&actionToggleSelectionSync, MenuIcon::Navigation, QColor(191, 128, 32));
+    representationMenu->addAction(&actionToggleSelectionSync);
+    connect(&actionToggleSelectionSync, &QAction::toggled, this, [](bool checked) {
+        Config()->setAddressRangeSelectionSyncEnabled(checked);
+    });
+    connect(
+        Config(),
+        &Configuration::addressRangeSelectionSyncEnabledChanged,
+        this,
+        [this](bool enabled) {
+            actionToggleSelectionSync.blockSignals(true);
+            actionToggleSelectionSync.setChecked(enabled);
+            actionToggleSelectionSync.blockSignals(false);
+        });
 }
 
 void DisassemblyContextMenu::addSetBaseMenu()
 {
     QMenu *parentMenu = representationMenu ? representationMenu : this;
-    setBaseMenu = parentMenu->addMenu(tr("Set immediate base to..."));
+    setBaseMenu = parentMenu->addMenu(tr("Immediate Base"));
     setMenuIcon(setBaseMenu, MenuIcon::View, QColor(191, 128, 32));
 
     initAction(&actionSetBaseBinary, tr("Binary"));
@@ -586,7 +588,7 @@ void DisassemblyContextMenu::addSetBaseMenu()
 void DisassemblyContextMenu::addSetBitsMenu()
 {
     QMenu *parentMenu = representationMenu ? representationMenu : this;
-    setBitsMenu = parentMenu->addMenu(tr("Set current bits to..."));
+    setBitsMenu = parentMenu->addMenu(tr("Instruction Bits"));
     setMenuIcon(setBitsMenu, MenuIcon::View, QColor(191, 128, 32));
 
     initAction(&actionSetBits16, "16");
@@ -604,7 +606,7 @@ void DisassemblyContextMenu::addSetBitsMenu()
 
 void DisassemblyContextMenu::addSetColorMenu()
 {
-    auto *picker = new ColorPickerMenu(tr("Set basic block color..."), this);
+    auto *picker = new ColorPickerMenu(tr("Basic Block Color"), this);
     setColorMenu = picker;
     setMenuIcon(setColorMenu, MenuIcon::View, QColor(191, 128, 32));
     QMenu *parentMenu = representationMenu ? representationMenu : this;
@@ -614,15 +616,14 @@ void DisassemblyContextMenu::addSetColorMenu()
 
 void DisassemblyContextMenu::addSetAsMenu()
 {
-    QMenu *parentMenu = this;
-    setAsMenu = parentMenu->addMenu(tr("Set as..."));
+    setAsMenu = addMenu(tr("Define As"));
     setMenuIcon(setAsMenu, MenuIcon::View, QColor(191, 128, 32));
 
     initAction(
         &actionSetToCode, tr("Code"), SLOT(on_actionSetToCode_triggered()), getSetToCodeSequence());
     setAsMenu->addAction(&actionSetToCode);
 
-    setAsString = setAsMenu->addMenu(tr("String..."));
+    setAsString = setAsMenu->addMenu(tr("String"));
 
     initAction(
         &actionSetAsStringAuto,
@@ -645,7 +646,7 @@ void DisassemblyContextMenu::addSetAsMenu()
 
 void DisassemblyContextMenu::addSetToDataMenu()
 {
-    setToDataMenu = setAsMenu->addMenu(tr("Data..."));
+    setToDataMenu = setAsMenu->addMenu(tr("Data"));
 
     initAction(&actionSetToDataByte, tr("Byte"));
     setToDataMenu->addAction(&actionSetToDataByte);
@@ -664,7 +665,10 @@ void DisassemblyContextMenu::addSetToDataMenu()
     connect(&actionSetToDataQword, &QAction::triggered, this, [this] { setToData(8); });
 
     initAction(
-        &actionSetToDataEx, "...", SLOT(on_actionSetToDataEx_triggered()), getSetToDataExSequence());
+        &actionSetToDataEx,
+        tr("Custom Size..."),
+        SLOT(on_actionSetToDataEx_triggered()),
+        getSetToDataExSequence());
     setToDataMenu->addAction(&actionSetToDataEx);
 
     auto switchAction = new QAction(this);
@@ -677,11 +681,9 @@ void DisassemblyContextMenu::addFlagActions()
 {
     const QColor flagColor(245, 166, 35);
 
-    flagMenu = addMenu(tr("Flag"));
-    setMenuIcon(flagMenu, MenuIcon::Tag, flagColor);
-
-    initAction(&actionFlag, tr("Add / edit flag here"));
+    initAction(&actionFlag, tr("Add Flag..."));
     setActionIcon(&actionFlag, MenuIcon::Tag, flagColor);
+    insertAction(&actionAnalyzeFunction, &actionFlag);
     connect(&actionFlag, &QAction::triggered, this, [this]() {
         emit flagAboutToChange();
         const bool hasSelection = selectionStart != RVA_INVALID && selectionByteCount > 0;
@@ -693,17 +695,14 @@ void DisassemblyContextMenu::addFlagActions()
             this->mainWindow->refreshAll();
         }
     });
-    flagMenu->addAction(&actionFlag);
-
-    initAction(&actionDeleteFlag, tr("Delete flag"), SLOT(on_actionDeleteFlag_triggered()));
+    initAction(&actionDeleteFlag, tr("Delete Flag"), SLOT(on_actionDeleteFlag_triggered()));
     setActionIcon(&actionDeleteFlag, MenuIcon::Tag, QColor(117, 117, 117));
-    flagMenu->addAction(&actionDeleteFlag);
-    flagMenu->addSeparator();
+    editMenu->addAction(&actionDeleteFlag);
 
-    initAction(&actionAddFlagAtRef, tr("Add flag at reference"), nullptr);
-    setActionIcon(&actionAddFlagAtRef, MenuIcon::Tag, flagColor);
-    connect(&actionAddFlagAtRef, &QAction::triggered, this, [this]() {
-        if (!hasFlagRefAddr) {
+    initAction(&actionFlagAtRef, tr("Add Reference Flag..."));
+    setActionIcon(&actionFlagAtRef, MenuIcon::Tag, flagColor);
+    connect(&actionFlagAtRef, &QAction::triggered, this, [this]() {
+        if (flagRefAddr == 0) {
             return;
         }
         FlagDialog dlg(flagRefAddr, 1, this->mainWindow);
@@ -711,20 +710,7 @@ void DisassemblyContextMenu::addFlagActions()
             this->mainWindow->refreshAll();
         }
     });
-    flagMenu->addAction(&actionAddFlagAtRef);
-
-    initAction(&actionEditFlagAtRef, tr("Edit flag at reference"), nullptr);
-    setActionIcon(&actionEditFlagAtRef, MenuIcon::Tag, flagColor);
-    connect(&actionEditFlagAtRef, &QAction::triggered, this, [this]() {
-        if (!hasFlagRefAddr) {
-            return;
-        }
-        FlagDialog dlg(flagRefAddr, 1, this->mainWindow);
-        if (dlg.exec() == QDialog::Accepted && this->mainWindow) {
-            this->mainWindow->refreshAll();
-        }
-    });
-    flagMenu->addAction(&actionEditFlagAtRef);
+    editMenu->addAction(&actionFlagAtRef);
 }
 
 void DisassemblyContextMenu::refreshFlagActions()
@@ -732,54 +718,48 @@ void DisassemblyContextMenu::refreshFlagActions()
     RFlag *rf = Core()->core()->flags;
     const RVA address = selectionStart != RVA_INVALID ? selectionStart : offset;
     RFlagItem *here = rf ? r_flag_get_in(rf, address) : nullptr;
-    actionFlag.setText(
-        (here ? tr("Edit flag at %1") : tr("Add flag at %1")).arg(RAddressString(address)));
-    actionDeleteFlag.setText(tr("Delete flag at %1").arg(RAddressString(address)));
-    actionDeleteFlag.setEnabled(here != nullptr);
+    actionFlag.setText(here ? tr("Edit Flag...") : tr("Add Flag..."));
+    actionDeleteFlag.setVisible(here != nullptr);
 
-    ut64 ref = curHighlightedWord.isEmpty() ? 0 : Core()->num(curHighlightedWord);
-    hasFlagRefAddr = (ref != 0 && ref != offset);
-    if (hasFlagRefAddr) {
-        flagRefAddr = ref;
-        RFlagItem *there = rf ? r_flag_get_in(rf, flagRefAddr) : nullptr;
-        actionAddFlagAtRef.setText(
-            tr("Add flag at %1 (referenced)").arg(RAddressString(flagRefAddr)));
-        actionAddFlagAtRef.setEnabled(there == nullptr);
-        actionAddFlagAtRef.setVisible(true);
-        actionEditFlagAtRef.setText(
-            tr("Edit flag at %1 (referenced)").arg(RAddressString(flagRefAddr)));
-        actionEditFlagAtRef.setEnabled(there != nullptr);
-        actionEditFlagAtRef.setVisible(true);
-    } else {
-        actionAddFlagAtRef.setVisible(false);
-        actionEditFlagAtRef.setVisible(false);
+    const RVA ref = curHighlightedWord.isEmpty() ? 0 : Core()->num(curHighlightedWord);
+    flagRefAddr = ref != offset ? ref : 0;
+    actionFlagAtRef.setVisible(flagRefAddr != 0);
+    if (flagRefAddr != 0) {
+        const bool named = rf && r_flag_get_in(rf, flagRefAddr);
+        actionFlagAtRef.setText(named ? tr("Edit Reference Flag...") : tr("Add Reference Flag..."));
     }
 }
 
 void DisassemblyContextMenu::addEditMenu()
 {
-    QMenu *parentMenu = this;
-    editMenu = parentMenu->addMenu(tr("Edit"));
+    editMenu = addMenu(tr("More Editing"));
     setMenuIcon(editMenu, MenuIcon::Edit, QColor(117, 117, 117));
 
-    initAction(&actionRename, tr("Rename..."), SLOT(on_actionRename_triggered()), getRenameSequence());
-    setActionIcon(&actionRename, MenuIcon::Rename, QColor(67, 160, 71));
-    editMenu->addAction(&actionRename);
+    initAction(
+        &actionEditAnnotation,
+        tr("Edit Function Annotation..."),
+        SLOT(on_actionEditAnnotation_triggered()));
+    setActionIcon(&actionEditAnnotation, MenuIcon::Edit, QColor(67, 160, 71));
+    editMenu->addAction(&actionEditAnnotation);
 
-    initAction(&actionDeleteComment, tr("Delete comment"), SLOT(on_actionDeleteComment_triggered()));
+    initAction(&actionDeleteComment, tr("Delete Comment"), SLOT(on_actionDeleteComment_triggered()));
     setActionIcon(&actionDeleteComment, MenuIcon::Comment, QColor(67, 160, 71));
     editMenu->addAction(&actionDeleteComment);
+    addFlagActions();
 
     editMenu->addSeparator();
 
-    initAction(&actionEditInstruction, tr("Instruction"), SLOT(on_actionEditInstruction_triggered()));
+    initAction(
+        &actionEditInstruction,
+        tr("Edit Instruction..."),
+        SLOT(on_actionEditInstruction_triggered()));
     editMenu->addAction(&actionEditInstruction);
 
     initAction(
-        &actionNopInstruction, tr("Nop Instruction"), SLOT(on_actionNopInstruction_triggered()));
+        &actionNopInstruction, tr("Replace with NOPs"), SLOT(on_actionNopInstruction_triggered()));
     editMenu->addAction(&actionNopInstruction);
 
-    initAction(&actionEditBytes, tr("Bytes"), SLOT(on_actionEditBytes_triggered()));
+    initAction(&actionEditBytes, tr("Edit Bytes..."), SLOT(on_actionEditBytes_triggered()));
     editMenu->addAction(&actionEditBytes);
 
     initAction(&actionJmpReverse, tr("Reverse Jump"), SLOT(on_actionJmpReverse_triggered()));
@@ -792,14 +772,14 @@ void DisassemblyContextMenu::addBreakpointActions()
 
     initAction(
         &actionAddBreakpoint,
-        tr("Add/remove breakpoint"),
+        tr("Add Breakpoint"),
         SLOT(on_actionAddBreakpoint_triggered()),
         getAddBPSequence());
     setActionIcon(&actionAddBreakpoint, MenuIcon::Breakpoint, QColor(216, 88, 64));
     parentMenu->addAction(&actionAddBreakpoint);
     initAction(
         &actionAdvancedBreakpoint,
-        tr("Advanced breakpoint"),
+        tr("Advanced Breakpoint"),
         SLOT(on_actionAdvancedBreakpoint_triggered()),
         QKeySequence(Qt::CTRL | Qt::Key_F2));
     parentMenu->addAction(&actionAdvancedBreakpoint);
@@ -864,7 +844,8 @@ void DisassemblyContextMenu::setSelectionRange(RVA start, int byteCount)
 
 void DisassemblyContextMenu::setCanCopy(bool enabled)
 {
-    this->canCopy = enabled;
+    actionCopy.setVisible(enabled);
+    actionCopyBytes.setVisible(enabled);
 }
 
 void DisassemblyContextMenu::setCurHighlightedWord(const QString &text)
@@ -914,27 +895,23 @@ void DisassemblyContextMenu::buildRenameMenu(ThingUsedHere *tuh)
 
     // TODO: use switch
     if (tuh->type == ThingUsedHere::Type::Address) {
-        // Adding a flag at a referenced address is handled by the dedicated
-        // top-level "Add flag at <addr> (referenced)" action; the Rename action
-        // stays a renaming action only.
         doRenameAction = RENAME_DO_NOTHING;
-        actionRename.setVisible(false);
         return;
     } else if (tuh->type == ThingUsedHere::Type::Function) {
         doRenameAction = RENAME_FUNCTION;
         doRenameInfo.name = tuh->name;
         doRenameInfo.addr = tuh->offset;
-        actionRename.setText(tr("Rename \"%1\"").arg(doRenameInfo.name));
+        actionRename.setText(tr("Rename Function..."));
     } else if (tuh->type == ThingUsedHere::Type::Var) {
         doRenameAction = RENAME_LOCAL;
         doRenameInfo.name = tuh->name;
         doRenameInfo.addr = tuh->offset;
-        actionRename.setText(tr("Rename local \"%1\"").arg(tuh->name));
+        actionRename.setText(tr("Rename Variable..."));
     } else if (tuh->type == ThingUsedHere::Type::Flag) {
         doRenameAction = RENAME_FLAG;
         doRenameInfo.name = tuh->name;
         doRenameInfo.addr = tuh->offset;
-        actionRename.setText(tr("Rename flag \"%1\" (used here)").arg(doRenameInfo.name));
+        actionRename.setText(tr("Rename Flag..."));
     } else {
         qWarning() << "Unexpected renaming type";
         doRenameAction = RENAME_DO_NOTHING;
@@ -991,7 +968,7 @@ void DisassemblyContextMenu::setupRenaming()
 
     // Now, build the renaming menu and show it
     buildRenameMenu(tuh);
-    actionRename.setVisible(true);
+    actionRename.setVisible(doRenameAction != RENAME_DO_NOTHING);
 }
 
 void DisassemblyContextMenu::updateAddressVisibilityAction()
@@ -1120,25 +1097,21 @@ void DisassemblyContextMenu::aboutToShowSlot()
         actionAddComment.setText(tr("Edit Comment"));
     }
 
-    actionCopy.setVisible(canCopy);
-    actionCopyBytes.setVisible(canCopy);
-    copySeparator->setVisible(canCopy);
-
     // Handle renaming of variable, function, flag, ...
     // Note: This might be useless if we consider setCurrentHighlightedWord is
     // always called before
     setupRenaming();
     refreshFlagActions();
 
-    // Only show retype for local vars if in a function
     RAnalFunction *in_fcn = Core()->functionIn(offset);
+    actionEditAnnotation.setVisible(in_fcn != nullptr);
+    actionDeleteFunction.setVisible(in_fcn != nullptr);
     if (in_fcn) {
         auto vars = Core()->getVariables(offset);
         actionCopyFunctionDisasm.setVisible(true);
         actionCopyFunctionBytes.setVisible(true);
         actionSetFunctionVarTypes.setVisible(!vars.empty());
         actionEditFunction.setVisible(true);
-        actionEditFunction.setText(tr("Function details for \"%1\"...").arg(in_fcn->name));
     } else {
         actionCopyFunctionDisasm.setVisible(false);
         actionCopyFunctionBytes.setVisible(false);
@@ -1167,11 +1140,11 @@ void DisassemblyContextMenu::aboutToShowSlot()
     actionContinueUntil.setToolTip(debugging ? QString() : debugDisabledTip);
     actionContinueUntil.setStatusTip(debugging ? QString() : debugDisabledTip);
     bool hasBreakpoint = Core()->breakpointIndexAt(offset) > -1;
-    actionAddBreakpoint.setText(hasBreakpoint ? tr("Remove breakpoint") : tr("Add breakpoint"));
+    actionAddBreakpoint.setText(hasBreakpoint ? tr("Remove Breakpoint") : tr("Add Breakpoint"));
     actionAdvancedBreakpoint.setText(
-        hasBreakpoint ? tr("Edit breakpoint") : tr("Advanced breakpoint"));
+        hasBreakpoint ? tr("Edit Breakpoint") : tr("Advanced Breakpoint"));
     QString progCounterName = Core()->getRegisterName("PC").toUpper();
-    actionSetProgramCounter.setText(tr("Set %1 here").arg(progCounterName));
+    actionSetProgramCounter.setText(tr("Set %1 Here").arg(progCounterName));
 
     if (pluginMenu) {
         pluginActionMenuAction->setVisible(!pluginMenu->isEmpty());
@@ -1180,15 +1153,12 @@ void DisassemblyContextMenu::aboutToShowSlot()
         }
     }
 
-    bool isLocalVar = isHighlightedWordLocalVar();
-    actionXRefsForVariables.setVisible(isLocalVar);
-    if (isLocalVar) {
-        actionXRefsForVariables.setText(tr("X-Refs for %1").arg(curHighlightedWord));
-    }
+    actionXRefsForVariables.setVisible(isHighlightedWordLocalVar());
 }
 
 void DisassemblyContextMenu::aboutToHideSlot()
 {
+    actionDeleteFunction.setVisible(true);
     actionXRefsForVariables.setVisible(true);
 }
 

@@ -390,7 +390,7 @@ HexWidget::HexWidget(QWidget *parent)
     actionsItemFormat.at(0)->setChecked(true);
     actionsItemFormat.at(ItemFormatFloat)->setEnabled(false);
 
-    rowSizeMenu = new QMenu(tr("Bytes per row"), this);
+    rowSizeMenu = new QMenu(tr("Bytes per Row"), this);
     auto columnsActionGroup = new QActionGroup(this);
     for (int i = 1; i <= MAX_LINE_WIDTH_PRESET; i *= 2) {
         QAction *action = new QAction(QString::number(i), rowSizeMenu);
@@ -413,30 +413,30 @@ HexWidget::HexWidget(QWidget *parent)
     actionItemBigEndian->setEnabled(false);
     connect(actionItemBigEndian, &QAction::triggered, this, &HexWidget::setItemEndianess);
 
-    actionHexPairs = new QAction(tr("Bytes as pairs"), this);
+    actionHexPairs = new QAction(tr("Group Bytes in Pairs"), this);
     actionHexPairs->setCheckable(true);
     connect(actionHexPairs, &QAction::triggered, this, &HexWidget::onHexPairsModeEnabled);
 
-    actionSparse = new QAction(tr("Collapse zero / FF regions"), this);
+    actionSparse = new QAction(tr("Collapse 00 / FF Runs"), this);
     actionSparse->setCheckable(true);
     actionSparse->setToolTip(tr("Collapse runs of identical 00 or FF bytes longer than two rows"));
     connect(actionSparse, &QAction::toggled, this, &HexWidget::setSparse);
 
-    actionCopy = new QAction(tr("Copy"), this);
+    actionCopy = new QAction(tr("Copy Selection"), this);
     addAction(actionCopy);
     actionCopy->setShortcutContext(Qt::ShortcutContext::WidgetWithChildrenShortcut);
     ShortcutMgr()->bindAction("hex.copy", actionCopy);
     connect(actionCopy, &QAction::triggered, this, &HexWidget::copy);
 
-    actionCopyAddress = new QAction(tr("Copy address"), this);
+    actionCopyAddress = new QAction(tr("Copy Address"), this);
     actionCopyAddress->setShortcutContext(Qt::ShortcutContext::WidgetWithChildrenShortcut);
     ShortcutMgr()->bindAction("hex.copyAddress", actionCopyAddress);
 
-    auto flagAction = new QAction(tr("Add / edit flag..."), this);
-    flagAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
-    ShortcutMgr()->bindAction("hex.flag", flagAction);
-    addAction(flagAction);
-    connect(flagAction, &QAction::triggered, this, [this]() {
+    actionFlag = new QAction(tr("Add or Edit Flag..."), this);
+    actionFlag->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    ShortcutMgr()->bindAction("hex.flag", actionFlag);
+    addAction(actionFlag);
+    connect(actionFlag, &QAction::triggered, this, [this]() {
         FlagDialog dialog(getLocationAddress(), selection.isEmpty() ? 1 : selection.size(), this);
         if (dialog.exec() == QDialog::Accepted) {
             refresh();
@@ -445,19 +445,19 @@ HexWidget::HexWidget(QWidget *parent)
     connect(actionCopyAddress, &QAction::triggered, this, &HexWidget::copyAddress);
     addAction(actionCopyAddress);
     // Action to copy selected bytes as a C string
-    actionCopyAsCString = new QAction(tr("Copy as C string"), this);
+    actionCopyAsCString = new QAction(tr("C String"), this);
     actionCopyAsCString->setShortcutContext(Qt::ShortcutContext::WidgetWithChildrenShortcut);
     connect(actionCopyAsCString, &QAction::triggered, this, &HexWidget::copyAsCString);
     addAction(actionCopyAsCString);
 
-    actionSelectRange = new QAction(tr("Select range..."), this);
+    actionSelectRange = new QAction(tr("Select Range..."), this);
     connect(actionSelectRange, &QAction::triggered, this, [this]() {
         rangeDialog.openAt(cursor.address);
     });
     addAction(actionSelectRange);
     connect(&rangeDialog, &QDialog::accepted, this, &HexWidget::onRangeDialogAccepted);
 
-    actionSyncSelections = new QAction(tr("Sync selections"), this);
+    actionSyncSelections = new QAction(tr("Sync Selections"), this);
     actionSyncSelections->setCheckable(true);
     actionSyncSelections->setChecked(Config()->getAddressRangeSelectionSyncEnabled());
     connect(actionSyncSelections, &QAction::toggled, this, [](bool checked) {
@@ -474,23 +474,23 @@ HexWidget::HexWidget(QWidget *parent)
         });
 
     actionsWriteString.reserve(5);
-    actionWriteString = new QAction(tr("Write string..."), this);
+    actionWriteString = new QAction(tr("Plain String..."), this);
     connect(actionWriteString, &QAction::triggered, this, &HexWidget::w_writeString);
     actionsWriteString.append(actionWriteString);
 
-    actionWriteLenString = new QAction(tr("Write length and string..."), this);
+    actionWriteLenString = new QAction(tr("Length-Prefixed String..."), this);
     connect(actionWriteLenString, &QAction::triggered, this, &HexWidget::w_writePascalString);
     actionsWriteString.append(actionWriteLenString);
 
-    actionWriteWideString = new QAction(tr("Write wide string..."), this);
+    actionWriteWideString = new QAction(tr("Wide String..."), this);
     connect(actionWriteWideString, &QAction::triggered, this, &HexWidget::w_writeWideString);
     actionsWriteString.append(actionWriteWideString);
 
-    actionWriteCString = new QAction(tr("Write zero terminated string..."), this);
+    actionWriteCString = new QAction(tr("Null-Terminated String..."), this);
     connect(actionWriteCString, &QAction::triggered, this, &HexWidget::w_writeCString);
     actionsWriteString.append(actionWriteCString);
 
-    actionWriteBase64 = new QAction(tr("Write Base64 encoded/decoded string..."), this);
+    actionWriteBase64 = new QAction(tr("Base64 String..."), this);
     connect(actionWriteBase64, &QAction::triggered, this, &HexWidget::w_write64);
     actionsWriteString.append(actionWriteBase64);
 
@@ -500,10 +500,10 @@ HexWidget::HexWidget(QWidget *parent)
         int bytes;
         const char *text;
     } numActions[] = {
-        {1, "Write 8-bit value..."},
-        {2, "Write 16-bit value..."},
-        {4, "Write 32-bit value..."},
-        {8, "Write 64-bit value..."},
+        {1, "8-bit..."},
+        {2, "16-bit..."},
+        {4, "32-bit..."},
+        {8, "64-bit..."},
     };
     for (auto &na : numActions) {
         QAction *act = new QAction(tr(na.text), this);
@@ -541,13 +541,13 @@ HexWidget::HexWidget(QWidget *parent)
     } else {
         actionAddr64->setChecked(true);
     }
-    actionWriteZeros = new QAction(tr("Write zeros..."), this);
+    actionWriteZeros = new QAction(tr("Zeros..."), this);
     connect(actionWriteZeros, &QAction::triggered, this, &HexWidget::w_writeZeros);
 
-    actionWriteRandom = new QAction(tr("Write random bytes..."), this);
+    actionWriteRandom = new QAction(tr("Random Bytes..."), this);
     connect(actionWriteRandom, &QAction::triggered, this, &HexWidget::w_writeRandom);
 
-    actionDuplicateFromOffset = new QAction(tr("Duplicate from offset..."), this);
+    actionDuplicateFromOffset = new QAction(tr("Copy from Address..."), this);
     connect(actionDuplicateFromOffset, &QAction::triggered, this, &HexWidget::w_duplFromOffset);
 
     actionIncDec = new QAction(tr("Increment / Decrement..."), this);
@@ -1390,19 +1390,16 @@ void HexWidget::keyPressEvent(QKeyEvent *event)
     // viewport()->update();
 }
 
-HexWidget::HexContextInfo HexWidget::makeContextInfo(const QPoint &pt) const
+HexWidget::HexContextInfo HexWidget::makeContextInfo(const QPoint &pt, bool keyboard) const
 {
-    HexContextInfo ctx;
-    ctx.localPoint = pt;
-    ctx.clickedInHexArea = itemArea.contains(pt);
-    ctx.clickedInAsciiArea = asciiArea.contains(pt);
-    ctx.clickedAddress = mousePosToAddr(pt).address;
-    ctx.hasSelection = !selection.isEmpty();
-    ctx.clickedInsideSelection = ctx.hasSelection && selection.contains(ctx.clickedAddress);
-    bool useSelection = ctx.hasSelection && ctx.clickedInsideSelection;
-    ctx.effectiveAddress = useSelection ? selection.start() : ctx.clickedAddress;
-    ctx.effectiveSize = useSelection ? selection.size() : 1;
-    return ctx;
+    const RVA address = keyboard ? cursor.address : mousePosToAddr(pt).address;
+    const bool hasSelection = !selection.isEmpty();
+    const bool useSelection = hasSelection && (keyboard || selection.contains(address));
+    return {
+        keyboard || itemArea.contains(pt) || asciiArea.contains(pt),
+        hasSelection,
+        useSelection ? selection.start() : address,
+        useSelection ? selection.size() : 1};
 }
 
 QIcon HexWidget::makeMenuIcon(MenuIcon icon, const QColor &color) const
@@ -1426,10 +1423,6 @@ QIcon HexWidget::makeMenuIcon(MenuIcon icon, const QColor &color) const
     case MenuIcon::Copy:
         painter.drawRect(QRectF(5, 3.5, 7, 9));
         painter.drawRect(QRectF(3, 5.5, 7, 7));
-        break;
-    case MenuIcon::Insert:
-        painter.drawLine(QPointF(8, 3.5), QPointF(8, 12.5));
-        painter.drawLine(QPointF(3.5, 8), QPointF(12.5, 8));
         break;
     case MenuIcon::Edit:
         painter.drawLine(QPointF(4, 12), QPointF(12, 4));
@@ -1522,25 +1515,23 @@ void HexWidget::setMenuIcon(QMenu *menu, MenuIcon icon, const QColor &color)
     }
 }
 
-QMenu *HexWidget::buildCopyMenu(QMenu *parent, const HexContextInfo &ctx)
+void HexWidget::addCopyActions(QMenu *parent, const HexContextInfo &ctx)
 {
     const QColor copyColor(56, 142, 60);
-    QMenu *m = parent->addMenu(tr("Copy"));
-    setMenuIcon(m, MenuIcon::Copy, copyColor);
+    if (ctx.hasSelection) {
+        setActionIcon(actionCopy, MenuIcon::Copy, copyColor);
+        parent->addAction(actionCopy);
+    }
 
-    actionCopy->setText(tr("Copy bytes"));
-    actionCopy->setEnabled(ctx.hasSelection);
-    setActionIcon(actionCopy, MenuIcon::Copy, copyColor);
-    m->addAction(actionCopy);
+    setActionIcon(actionCopyAddress, MenuIcon::AddressWidth, copyColor);
+    parent->addAction(actionCopyAddress);
 
-    setActionIcon(actionCopyAsCString, MenuIcon::String, copyColor);
-    actionCopyAsCString->setEnabled(ctx.hasSelection);
-    m->addAction(actionCopyAsCString);
+    QMenu *menu = parent->addMenu(tr("Copy As"));
+    setMenuIcon(menu, MenuIcon::Copy, copyColor);
 
-    auto addPrintCopyAction = [this, m, ctx, copyColor](const QString &text, const QString &cmd) {
-        QAction *action = m->addAction(text);
+    auto addPrintCopyAction = [this, menu, copyColor](const QString &text, const QString &cmd) {
+        QAction *action = menu->addAction(text);
         setActionIcon(action, MenuIcon::String, copyColor);
-        action->setEnabled(ctx.hasSelection);
         connect(action, &QAction::triggered, this, [this, cmd]() {
             if (selection.isEmpty()) {
                 return;
@@ -1550,42 +1541,41 @@ QMenu *HexWidget::buildCopyMenu(QMenu *parent, const HexContextInfo &ctx)
             QApplication::clipboard()->setText(out.trimmed());
         });
     };
-    addPrintCopyAction(tr("Copy escaped string"), QStringLiteral("pcs"));
-    addPrintCopyAction(tr("As shellscript"), QStringLiteral("pcS"));
-    addPrintCopyAction(tr("For Python"), QStringLiteral("pcp"));
-    addPrintCopyAction(tr("For GAS"), QStringLiteral("pca"));
-    addPrintCopyAction(tr("For YARA"), QStringLiteral("pcy"));
-    addPrintCopyAction(tr("As r2 script"), QStringLiteral("pc*"));
+    if (ctx.hasSelection) {
+        setActionIcon(actionCopyAsCString, MenuIcon::String, copyColor);
+        menu->addAction(actionCopyAsCString);
+        addPrintCopyAction(tr("Escaped String"), QStringLiteral("pcs"));
+        addPrintCopyAction(tr("Shell Script"), QStringLiteral("pcS"));
+        addPrintCopyAction(tr("Python"), QStringLiteral("pcp"));
+        addPrintCopyAction(tr("GNU Assembler"), QStringLiteral("pca"));
+        addPrintCopyAction(tr("YARA"), QStringLiteral("pcy"));
+        addPrintCopyAction(tr("radare2 Script"), QStringLiteral("pc*"));
+        menu->addSeparator();
+    }
 
-    m->addSeparator();
-    setActionIcon(actionCopyAddress, MenuIcon::AddressWidth, copyColor);
-    actionCopyAddress->setEnabled(true);
-    m->addAction(actionCopyAddress);
-
-    QAction *deepLinkAction = m->addAction(tr("Deep link"));
+    QAction *deepLinkAction = menu->addAction(tr("Link to Address"));
     setActionIcon(deepLinkAction, MenuIcon::Copy, copyColor);
     const RVA deepLinkAddr = ctx.effectiveAddress;
     connect(deepLinkAction, &QAction::triggered, this, [this, deepLinkAddr]() {
         DeepLink::copyForOffset(this, deepLinkAddr, QStringLiteral("hex"));
     });
-    return m;
 }
 
-QMenu *HexWidget::buildInsertMenu(QMenu *parent)
+void HexWidget::addWriteMenu(QMenu *parent)
 {
     const QColor insertColor(245, 166, 35);
-    QMenu *m = parent->addMenu(tr("Insert"));
-    setMenuIcon(m, MenuIcon::Insert, insertColor);
+    QMenu *m = parent->addMenu(tr("Write Bytes"));
+    setMenuIcon(m, MenuIcon::Edit, insertColor);
 
     QMenu *stringMenu = m->addMenu(tr("String"));
     setMenuIcon(stringMenu, MenuIcon::String, insertColor);
     stringMenu->addActions(actionsWriteString);
 
-    QMenu *valueMenu = m->addMenu(tr("Value"));
+    QMenu *valueMenu = m->addMenu(tr("Number"));
     setMenuIcon(valueMenu, MenuIcon::Number, insertColor);
     valueMenu->addActions(actionsWriteNumber);
 
-    QMenu *fillMenu = m->addMenu(tr("Fill / Pattern"));
+    QMenu *fillMenu = m->addMenu(tr("Fill"));
     setMenuIcon(fillMenu, MenuIcon::Fill, insertColor);
     fillMenu->addAction(actionWriteZeros);
     fillMenu->addAction(actionWriteRandom);
@@ -1595,12 +1585,11 @@ QMenu *HexWidget::buildInsertMenu(QMenu *parent)
     m->addAction(actionDuplicateFromOffset);
     setActionIcon(actionIncDec, MenuIcon::Edit, insertColor);
     m->addAction(actionIncDec);
-    return m;
 }
 
 void HexWidget::addFlagAction(QMenu *parent, const HexContextInfo &ctx)
 {
-    if (!ctx.clickedInHexArea && !ctx.clickedInAsciiArea) {
+    if (!ctx.onBytes || ctx.effectiveAddress == RVA_INVALID) {
         return;
     }
 
@@ -1610,62 +1599,54 @@ void HexWidget::addFlagAction(QMenu *parent, const HexContextInfo &ctx)
         this,
         ctx.effectiveAddress,
         ctx.effectiveSize,
-        tr("Add flag..."),
-        tr("Edit flag..."),
+        tr("Add Flag..."),
+        tr("Edit Flag..."),
         [this]() { refresh(); });
     setActionIcon(addFlag, MenuIcon::Flag, flagColor);
     setActionIcon(editFlag, MenuIcon::Flag, flagColor);
     setActionIcon(deleteFlag, MenuIcon::Flag, QColor(117, 117, 117));
+    addFlag->setVisible(addFlag->isEnabled());
+    editFlag->setVisible(editFlag->isEnabled());
+    deleteFlag->setVisible(deleteFlag->isEnabled());
+    deleteFlag->setText(tr("Delete Flag"));
     auto flagAction = addFlag->isEnabled() ? addFlag : editFlag;
     ShortcutMgr()->bindAction("hex.flag", flagAction);
     flagAction->setShortcutContext(Qt::WidgetShortcut);
 #if QT_VERSION >= QT_VERSION_CHECK(5, 10, 0)
     flagAction->setShortcutVisibleInContextMenu(true);
 #endif
-    parent->addSeparator();
 }
 
-QMenu *HexWidget::buildSelectionFlagsMenu(QMenu *parent, const HexContextInfo &ctx)
+void HexWidget::addSelectionActions(QMenu *parent, const HexContextInfo &ctx)
 {
     const QColor selColor(142, 36, 170);
 
-    QMenu *m = parent->addMenu(tr("Select"));
-    setMenuIcon(m, MenuIcon::Flag, selColor);
-
     setActionIcon(actionSelectRange, MenuIcon::Selection, selColor);
-    m->addAction(actionSelectRange);
+    parent->addAction(actionSelectRange);
 
     if (ctx.hasSelection) {
-        QAction *clearSel = m->addAction(tr("Clear selection"));
+        QAction *clearSel = parent->addAction(tr("Clear Selection"));
         setActionIcon(clearSel, MenuIcon::Selection, selColor);
         connect(clearSel, &QAction::triggered, this, &HexWidget::clearSelection);
     }
-    m->addSeparator();
-
-    actionSyncSelections->blockSignals(true);
-    actionSyncSelections->setChecked(Config()->getAddressRangeSelectionSyncEnabled());
-    actionSyncSelections->blockSignals(false);
-    setActionIcon(actionSyncSelections, MenuIcon::Sync, selColor);
-    m->addAction(actionSyncSelections);
-    return m;
 }
 
-QMenu *HexWidget::buildViewFormatMenu(QMenu *parent)
+void HexWidget::addViewOptionsMenu(QMenu *parent)
 {
     const QColor viewColor(0, 150, 136);
     const QColor formatColor(191, 128, 32);
-    QMenu *m = parent->addMenu(tr("View"));
+    QMenu *m = parent->addMenu(tr("View Options"));
     setMenuIcon(m, MenuIcon::View, viewColor);
 
-    QMenu *sizeMenu = m->addMenu(tr("Item size"));
+    QMenu *sizeMenu = m->addMenu(tr("Item Size"));
     setMenuIcon(sizeMenu, MenuIcon::View, viewColor);
     sizeMenu->addActions(actionsItemSize);
 
-    QMenu *formatMenu = m->addMenu(tr("Item format"));
+    QMenu *formatMenu = m->addMenu(tr("Item Format"));
     setMenuIcon(formatMenu, MenuIcon::Format, formatColor);
     formatMenu->addActions(actionsItemFormat);
 
-    QMenu *addrWidthMenu = m->addMenu(tr("Address width"));
+    QMenu *addrWidthMenu = m->addMenu(tr("Address Width"));
     setMenuIcon(addrWidthMenu, MenuIcon::AddressWidth, viewColor);
     addrWidthMenu->addActions(actionsAddressWidth);
 
@@ -1684,7 +1665,7 @@ QMenu *HexWidget::buildViewFormatMenu(QMenu *parent)
 
     m->addSeparator();
     QString cur = Core()->getConfig("asm.addr.relto");
-    QMenu *relMenu = m->addMenu(tr("Relative to"));
+    QMenu *relMenu = m->addMenu(tr("Address Relative To"));
     setMenuIcon(relMenu, MenuIcon::View, formatColor);
     QActionGroup *relGroup = new QActionGroup(relMenu);
     relGroup->setExclusive(true);
@@ -1708,7 +1689,7 @@ QMenu *HexWidget::buildViewFormatMenu(QMenu *parent)
     });
 
     QString curBase = Config()->getAddrBase();
-    QMenu *baseMenu = m->addMenu(tr("Address base"));
+    QMenu *baseMenu = m->addMenu(tr("Address Base"));
     setMenuIcon(baseMenu, MenuIcon::View, formatColor);
     QActionGroup *baseGroup = new QActionGroup(baseMenu);
     baseGroup->setExclusive(true);
@@ -1723,29 +1704,26 @@ QMenu *HexWidget::buildViewFormatMenu(QMenu *parent)
         Config()->setAddrBase(act->data().toString());
         Core()->triggerAsmOptionsChanged();
     });
-    return m;
+    m->addSeparator();
+    actionSyncSelections->blockSignals(true);
+    actionSyncSelections->setChecked(Config()->getAddressRangeSelectionSyncEnabled());
+    actionSyncSelections->blockSignals(false);
+    setActionIcon(actionSyncSelections, MenuIcon::Sync, viewColor);
+    m->addAction(actionSyncSelections);
+    addSyncOffsetActions(m);
 }
 
 void HexWidget::addSyncOffsetActions(QMenu *parent)
 {
     const QColor syncColor(216, 88, 64);
 
-    QList<QAction *> external;
-    const QList<QAction *> all = this->actions();
-    QSet<QAction *> known{actionCopy, actionCopyAddress, actionCopyAsCString, actionSelectRange};
-    for (QAction *a : all) {
-        if (!known.contains(a)) {
-            external.append(a);
+    const QSet<QAction *>
+        known{actionCopy, actionCopyAddress, actionCopyAsCString, actionFlag, actionSelectRange};
+    for (QAction *action : actions()) {
+        if (!known.contains(action)) {
+            setActionIcon(action, MenuIcon::Sync, syncColor);
+            parent->addAction(action);
         }
-    }
-    if (external.isEmpty()) {
-        return;
-    }
-
-    parent->addSeparator();
-    for (QAction *a : external) {
-        setActionIcon(a, MenuIcon::Sync, syncColor);
-        parent->addAction(a);
     }
 }
 
@@ -1754,37 +1732,34 @@ void HexWidget::contextMenuEvent(QContextMenuEvent *event)
     QPoint pt = event->pos();
     pt.rx() += horizontalScrollBar()->value();
     if (event->reason() == QContextMenuEvent::Mouse) {
-        auto mouseAddr = mousePosToAddr(pt).address;
         if (asciiArea.contains(pt)) {
             cursorOnAscii = true;
         } else if (itemArea.contains(pt)) {
             cursorOnAscii = false;
         }
         if (selection.isEmpty()) {
-            seek(mouseAddr);
+            seek(mousePosToAddr(pt).address);
         }
     }
 
-    HexContextInfo ctx = makeContextInfo(pt);
+    const HexContextInfo ctx = makeContextInfo(pt, event->reason() == QContextMenuEvent::Keyboard);
 
-    QMenu *menu = new QMenu();
-    addFlagAction(menu, ctx);
-    buildViewFormatMenu(menu);
-    buildSelectionFlagsMenu(menu, ctx);
-    buildCopyMenu(menu, ctx);
-    buildInsertMenu(menu);
-    addSyncOffsetActions(menu);
+    QMenu menu;
+    addCopyActions(&menu, ctx);
+    menu.addSeparator();
+    addSelectionActions(&menu, ctx);
+    addFlagAction(&menu, ctx);
 
     if (ctx.effectiveAddress != RVA_INVALID && ctx.effectiveSize) {
+        menu.addSeparator();
         const RVA size = qMin<RVA>(ctx.effectiveSize, RVA_MAX - ctx.effectiveAddress);
-        emit contextMenuAboutToShow(menu, ctx.effectiveAddress, ctx.effectiveAddress + size - 1);
+        emit contextMenuAboutToShow(&menu, ctx.effectiveAddress, ctx.effectiveAddress + size - 1);
     }
 
-    menu->exec(event->globalPos());
-    actionCopy->setEnabled(!selection.isEmpty());
-    actionCopyAddress->setEnabled(true);
-    actionCopyAsCString->setEnabled(true);
-    menu->deleteLater();
+    menu.addSeparator();
+    addWriteMenu(&menu);
+    addViewOptionsMenu(&menu);
+    menu.exec(event->globalPos());
 }
 
 void HexWidget::onCursorBlinked()

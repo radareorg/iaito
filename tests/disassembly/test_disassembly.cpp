@@ -112,7 +112,7 @@ private slots:
         DisassemblyContextMenu menu(&parent, nullptr);
         QMenu *baseMenu = nullptr;
         for (auto *submenu : menu.findChildren<QMenu *>()) {
-            if (submenu->title() == QStringLiteral("Set immediate base to...")) {
+            if (submenu->title() == QStringLiteral("Immediate Base")) {
                 baseMenu = submenu;
                 break;
             }

@@ -205,9 +205,8 @@ HexdumpWidget::HexdumpWidget(MainWindow *main)
         &HexWidget::contextMenuAboutToShow,
         this,
         [this](QMenu *menu, RVA start, RVA end) {
-            menu->addSeparator();
             menu->addAction(
-                start == end ? tr("Analyze data here") : tr("Analyze selected data"),
+                start == end ? tr("Analyze Data") : tr("Analyze Selection"),
                 this,
                 [this, start, end]() {
                     const RVA last = start == end ? start
@@ -645,7 +644,7 @@ void HexdumpWidget::initStructures()
         &HexWidget::contextMenuAboutToShow,
         this,
         [this](QMenu *menu, RVA start, RVA) {
-            menu->addAction(tr("Inspect structure here"), this, [this, start]() {
+            menu->addAction(tr("Inspect Structure..."), this, [this, start]() {
                 setSidePanelPosition(sidePanelPosition);
                 setSidePanelTabVisible(ui->tabStructures, true);
                 ui->hexSideTab_2->setCurrentWidget(ui->tabStructures);
