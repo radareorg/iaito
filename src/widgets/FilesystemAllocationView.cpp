@@ -160,7 +160,7 @@ FilesystemAllocationView::FilesystemAllocationView(QWidget *parent)
     ui->ranges->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
     ui->ranges->horizontalHeader()->setStretchLastSection(true);
     QStringList labels;
-    for (const auto state : {Free, Allocated, Orphan, Bad, Unknown, Unmapped, Mixed}) {
+    for (const auto state : {Free, Allocated, Orphan, Bad, State::Unknown, Unmapped, Mixed}) {
         labels.append(QStringLiteral("<span style='color:%1'>■</span> %2")
                           .arg(stateColor(state).name(), stateName(state).toHtmlEscaped()));
     }
@@ -308,7 +308,8 @@ void FilesystemAllocationView::updateGrid()
             }
             State state = Mixed;
             if (!(states & (states - 1))) {
-                for (const auto category : {Unmapped, Free, Allocated, Orphan, Bad, Unknown}) {
+                for (const auto category :
+                     {Unmapped, Free, Allocated, Orphan, Bad, State::Unknown}) {
                     if (states == (1U << category)) {
                         state = category;
                         break;
