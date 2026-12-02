@@ -194,12 +194,8 @@ bool FilesystemEvidence::openSession()
         return false;
     }
     // The private I/O instance keeps volume bounds and seek state independent of the UI core.
-    static RIOPlugin proxy = []() {
-        RIOPlugin plugin{};
-        plugin.read = SessionImage::read;
-        plugin.seek = SessionImage::seek;
-        return plugin;
-    }();
+    static RIOPlugin
+        proxy{.meta = RPluginMeta{}, .read = SessionImage::read, .seek = SessionImage::seek};
     auto *desc = r_io_desc_new(io, &proxy, "session", R_PERM_R, 0, sessionImage.get());
     if (!desc) {
         return false;

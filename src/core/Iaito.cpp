@@ -3728,8 +3728,8 @@ bool IaitoCore::loadTypeDatabase(const QString &path)
     CORE_LOCK();
     const QByteArray file = path.toUtf8();
     const bool text = path.endsWith(QStringLiteral(".sdb.txt"), Qt::CaseInsensitive);
-    std::unique_ptr<Sdb, decltype(&sdb_free)> db(
-        text ? sdb_new0() : sdb_new(nullptr, file.constData(), 0), sdb_free);
+    std::unique_ptr<Sdb, decltype(&sdb_free)>
+        db(text ? sdb_new0() : sdb_new(nullptr, file.constData(), 0), sdb_free);
     if (text && (!db || !sdb_text_load(db.get(), file.constData()))) {
         return false;
     }

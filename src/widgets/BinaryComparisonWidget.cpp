@@ -64,7 +64,8 @@ public:
     {
         return treeWidget()->sortColumn() == 2
                    ? data(2, SortRole).toDouble() < other.data(2, SortRole).toDouble()
-                   : QTreeWidgetItem::operator<(other);
+                   : QTreeWidgetItem::
+                     operator<(other);
     }
 };
 
@@ -245,16 +246,15 @@ QList<Instruction> instructions(const QJsonObject &function)
 
 bool differentInstructions(RLevBuf *a, RLevBuf *b, ut32 i, ut32 j)
 {
-    return static_cast<Instruction *>(a->buf)[i].opcode
-           != static_cast<Instruction *>(b->buf)[j].opcode;
+    return static_cast<const QList<Instruction> *>(a->buf)->at(i).opcode
+           != static_cast<const QList<Instruction> *>(b->buf)->at(j).opcode;
 }
 
 template<typename Item, typename Append>
 void align(QList<Item> &left, QList<Item> &right, RLevMatches different, Append append)
 {
-    Item empty;
-    RLevBuf first{left.isEmpty() ? &empty : left.data(), static_cast<ut32>(left.size())};
-    RLevBuf second{right.isEmpty() ? &empty : right.data(), static_cast<ut32>(right.size())};
+    RLevBuf first{&left, static_cast<ut32>(left.size())};
+    RLevBuf second{&right, static_cast<ut32>(right.size())};
     RLevOp *operations = nullptr;
     r_diff_levenshtein_path(&first, &second, 2048, different, &operations);
     qsizetype i = 0, j = 0;
@@ -840,7 +840,8 @@ void BinaryComparisonWidget::showDecompiledDiff(const QString &leftCode, const Q
         left,
         right,
         [](RLevBuf *a, RLevBuf *b, ut32 i, ut32 j) {
-            return static_cast<QString *>(a->buf)[i] != static_cast<QString *>(b->buf)[j];
+            return static_cast<const QList<QString> *>(a->buf)->at(i)
+                   != static_cast<const QList<QString> *>(b->buf)->at(j);
         },
         [&](const QString *l, const QString *r, bool changed) {
             rows.append({l ? *l : QString(), r ? *r : QString(), changed});

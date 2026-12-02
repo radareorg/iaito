@@ -924,14 +924,14 @@ void FilesystemWidget::dragMountedFiles()
     progress->setMinimumDuration(0);
     const auto paths = std::make_shared<QStringList>();
     dragTask = QSharedPointer<ForensicsTask>::create(
-        tr("Preparing files for drag…"),
-        [temporary, selection, paths](ForensicsTask &task) {
+        tr("Preparing files for drag…"), [temporary, selection, paths](ForensicsTask &task) {
             const QDir directory(temporary->path());
             for (const auto &path : selection) {
                 if (task.cancelled()) {
                     break;
                 }
-                const QString destination = FilesystemDrag::uniquePath(directory, QFileInfo(path).fileName());
+                const QString destination
+                    = FilesystemDrag::uniquePath(directory, QFileInfo(path).fileName());
                 QSaveFile output(destination);
                 if (output.open(QIODevice::WriteOnly) && copyMountedFile(path, output, task)
                     && output.commit()) {
@@ -943,7 +943,10 @@ void FilesystemWidget::dragMountedFiles()
             }
         });
     connect(progress, &QProgressDialog::canceled, dragTask.data(), &ForensicsTask::interrupt);
-    connect(dragTask.data(), &ForensicsTask::progressChanged, progress,
+    connect(
+        dragTask.data(),
+        &ForensicsTask::progressChanged,
+        progress,
         [progress](const QString &label, quint64 done, quint64 total) {
             progress->setLabelText(label);
             progress->setRange(0, total ? 1000 : 0);
@@ -951,23 +954,27 @@ void FilesystemWidget::dragMountedFiles()
                 progress->setValue(int(1000 * double(done) / double(total)));
             }
         });
-    connect(dragTask.data(), &ForensicsTask::finished, this, [this, progress, temporary, selection, paths]() {
-        dragTask.clear();
-        progress->hide();
-        progress->deleteLater();
-        if (paths->isEmpty()) {
-            previewStatus->setText(tr("No files were prepared for dragging."));
-            return;
-        }
-        dragDirectories.append(temporary);
-        dragSelection = selection;
-        draggedPaths = *paths;
-        if (QApplication::mouseButtons() & Qt::LeftButton) {
-            FilesystemDrag::copyFiles(filesystemTree, draggedPaths);
-        } else {
-            previewStatus->setText(tr("The file is ready to drag."));
-        }
-    });
+    connect(
+        dragTask.data(),
+        &ForensicsTask::finished,
+        this,
+        [this, progress, temporary, selection, paths]() {
+            dragTask.clear();
+            progress->hide();
+            progress->deleteLater();
+            if (paths->isEmpty()) {
+                previewStatus->setText(tr("No files were prepared for dragging."));
+                return;
+            }
+            dragDirectories.append(temporary);
+            dragSelection = selection;
+            draggedPaths = *paths;
+            if (QApplication::mouseButtons() & Qt::LeftButton) {
+                FilesystemDrag::copyFiles(filesystemTree, draggedPaths);
+            } else {
+                previewStatus->setText(tr("The file is ready to drag."));
+            }
+        });
     progress->show();
     Core()->getAsyncTaskManager()->start(dragTask);
 }

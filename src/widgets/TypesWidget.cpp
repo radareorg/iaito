@@ -331,8 +331,12 @@ void TypesWidget::on_actionExport_Types_triggered()
 void TypesWidget::importTypeDatabase()
 {
     const QString path = QFileDialog::getOpenFileName(
-        this, tr("Import Type Database"), Config()->getRecentFolder(),
-        tr("Sdb databases (*.sdb *.sdb.txt)"), nullptr, QFILEDIALOG_FLAGS);
+        this,
+        tr("Import Type Database"),
+        Config()->getRecentFolder(),
+        tr("Sdb databases (*.sdb *.sdb.txt)"),
+        nullptr,
+        QFILEDIALOG_FLAGS);
     if (path.isEmpty()) {
         return;
     }

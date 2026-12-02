@@ -389,8 +389,8 @@ void HexdumpWidget::deserializeViewProperties(const QVariantMap &properties)
     const auto defaultPosition = SidePanelPosition::Bottom;
     const int position
         = properties.value(QStringLiteral("sidePanelPosition"), int(defaultPosition)).toInt();
-    const bool validPosition
-        = position >= int(SidePanelPosition::Left) && position <= int(SidePanelPosition::Bottom);
+    const bool validPosition = position >= int(SidePanelPosition::Left)
+                               && position <= int(SidePanelPosition::Bottom);
     sidePanelPosition = validPosition ? static_cast<SidePanelPosition>(position) : defaultPosition;
 
     const auto hiddenTabs = properties.value(QStringLiteral("hiddenSidePanelTabs")).toStringList();
@@ -405,9 +405,10 @@ void HexdumpWidget::deserializeViewProperties(const QVariantMap &properties)
         }
     }
 
-    setSidePanelPosition(properties.value(QStringLiteral("sidePanelVisible"), true).toBool()
-                             ? sidePanelPosition
-                             : SidePanelPosition::Hidden);
+    setSidePanelPosition(
+        properties.value(QStringLiteral("sidePanelVisible"), true).toBool()
+            ? sidePanelPosition
+            : SidePanelPosition::Hidden);
 }
 
 void HexdumpWidget::refresh()
@@ -1121,8 +1122,7 @@ void HexdumpWidget::setSidePanelPosition(SidePanelPosition position)
     auto *splitter = ui->splitter;
     auto *tabs = ui->hexSideTab_2;
     const bool show = position != SidePanelPosition::Hidden;
-    const auto orientation
-        = position == SidePanelPosition::Bottom ? Qt::Vertical : Qt::Horizontal;
+    const auto orientation = position == SidePanelPosition::Bottom ? Qt::Vertical : Qt::Horizontal;
     const bool resize = tabs->isHidden() || splitter->orientation() != orientation;
 
     if (!show) {

@@ -8,6 +8,7 @@
 #include "core/IaitoCommon.h"
 #include "core/IaitoDescriptions.h"
 
+#include <memory>
 #include <QDebug>
 #include <QDir>
 #include <QErrorMessage>
@@ -19,7 +20,6 @@
 #include <QObject>
 #include <QStringList>
 #include <QTimer>
-#include <memory>
 
 class AsyncTaskManager;
 class BasicInstructionHighlighter;
