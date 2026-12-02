@@ -33,6 +33,9 @@ public:
 public slots:
     void openImage();
 
+signals:
+    void sessionHexdumpRequested(RVA address);
+
 protected:
     void dragEnterEvent(QDragEnterEvent *event) override;
     void dropEvent(QDropEvent *event) override;
@@ -40,6 +43,7 @@ protected:
 private:
     static constexpr int EntryRole = Qt::UserRole + 2;
     void refreshSessionImage();
+    void openImageInSession(RVA offset);
     QTreeWidgetItem *addSource(const std::shared_ptr<FilesystemEvidence> &source);
     void showEvidenceItem(QTreeWidgetItem *item);
     void showDirectory(std::function<void()> listed = {});

@@ -7,7 +7,14 @@
     <layout class="QHBoxLayout" name="navigation">
      <item>
       <widget class="QPushButton" name="openImage">
-       <property name="text"><string>Add Evidence Image…</string></property>
+       <property name="text"><string>Add Image…</string></property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="openInSession">
+       <property name="enabled"><bool>false</bool></property>
+       <property name="text"><string>Open in Session</string></property>
+       <property name="toolTip"><string>Map the selected image read-only in radare2 and open Hexdump</string></property>
       </widget>
      </item>
      <item>
@@ -69,6 +76,7 @@
        <column><property name="text"><string>Name</string></property></column>
        <column><property name="text"><string>Size</string></property></column>
        <column><property name="text"><string>Type</string></property></column>
+       <column><property name="text"><string>Deleted</string></property></column>
        <column><property name="text"><string>State</string></property></column>
       </widget>
       <widget class="QTabWidget" name="inspector">
@@ -76,15 +84,78 @@
         <attribute name="title"><string>Properties</string></attribute>
         <property name="readOnly"><bool>true</bool></property>
        </widget>
-       <widget class="QPlainTextEdit" name="fileText">
+       <widget class="QWidget" name="fileTextPage">
         <attribute name="title"><string>Text</string></attribute>
-        <property name="readOnly"><bool>true</bool></property>
-        <property name="lineWrapMode"><enum>QPlainTextEdit::NoWrap</enum></property>
+        <layout class="QVBoxLayout" name="fileTextLayout">
+         <item>
+          <widget class="QPlainTextEdit" name="fileText">
+           <property name="readOnly"><bool>true</bool></property>
+           <property name="lineWrapMode"><enum>QPlainTextEdit::NoWrap</enum></property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QWidget" name="filePaging" native="true">
+           <layout class="QHBoxLayout" name="filePagingLayout">
+            <property name="leftMargin"><number>0</number></property>
+            <property name="topMargin"><number>0</number></property>
+            <property name="rightMargin"><number>0</number></property>
+            <property name="bottomMargin"><number>0</number></property>
+            <item>
+             <widget class="QToolButton" name="previousPage">
+              <property name="toolTip"><string>Previous page</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLineEdit" name="fileOffset">
+              <property name="accessibleName"><string>File offset</string></property>
+              <property name="maximumSize"><size><width>182</width><height>16777215</height></size></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QToolButton" name="nextPage">
+              <property name="toolTip"><string>Next page</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="filePageStatus">
+              <property name="textFormat"><enum>Qt::PlainText</enum></property>
+              <property name="wordWrap"><bool>true</bool></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QPushButton" name="findOwners">
+              <property name="text"><string>Find Files Here</string></property>
+              <property name="visible"><bool>false</bool></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QPushButton" name="bookmarkOffset">
+              <property name="text"><string>Bookmark Range…</string></property>
+              <property name="visible"><bool>false</bool></property>
+             </widget>
+            </item>
+           </layout>
+          </widget>
+         </item>
+        </layout>
        </widget>
-       <widget class="QPlainTextEdit" name="fileHex">
+       <widget class="QWidget" name="fileHexPage">
         <attribute name="title"><string>Hex</string></attribute>
-        <property name="readOnly"><bool>true</bool></property>
-        <property name="lineWrapMode"><enum>QPlainTextEdit::NoWrap</enum></property>
+        <layout class="QVBoxLayout" name="fileHexLayout">
+         <item>
+          <widget class="QLabel" name="fileHexContext">
+           <property name="textFormat"><enum>Qt::PlainText</enum></property>
+           <property name="textInteractionFlags"><set>Qt::TextSelectableByMouse</set></property>
+           <property name="wordWrap"><bool>true</bool></property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPlainTextEdit" name="fileHex">
+           <property name="readOnly"><bool>true</bool></property>
+           <property name="lineWrapMode"><enum>QPlainTextEdit::NoWrap</enum></property>
+          </widget>
+         </item>
+        </layout>
        </widget>
        <widget class="QWidget" name="extentPage">
         <attribute name="title"><string>Extents</string></attribute>
@@ -139,10 +210,23 @@
          </item>
         </layout>
        </widget>
-       <widget class="QPlainTextEdit" name="imageHex">
+       <widget class="QWidget" name="imageHexPage">
         <attribute name="title"><string>Image Hex</string></attribute>
-        <property name="readOnly"><bool>true</bool></property>
-        <property name="lineWrapMode"><enum>QPlainTextEdit::NoWrap</enum></property>
+        <layout class="QVBoxLayout" name="imageHexLayout">
+         <item>
+          <widget class="QLabel" name="imageHexContext">
+           <property name="textFormat"><enum>Qt::PlainText</enum></property>
+           <property name="textInteractionFlags"><set>Qt::TextSelectableByMouse</set></property>
+           <property name="wordWrap"><bool>true</bool></property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPlainTextEdit" name="imageHex">
+           <property name="readOnly"><bool>true</bool></property>
+           <property name="lineWrapMode"><enum>QPlainTextEdit::NoWrap</enum></property>
+          </widget>
+         </item>
+        </layout>
        </widget>
        <widget class="FilesystemAllocationView" name="allocation">
         <attribute name="title"><string>Allocation</string></attribute>
@@ -239,47 +323,6 @@
        </widget>
       </item>
       <item><widget class="QPushButton" name="returnToEntry"><property name="text"><string>Return to Entry</string></property></widget></item>
-     </layout>
-    </widget>
-   </item>
-   <item>
-    <widget class="QWidget" name="filePaging" native="true">
-     <layout class="QHBoxLayout" name="filePagingLayout">
-      <property name="leftMargin"><number>0</number></property>
-      <property name="topMargin"><number>0</number></property>
-      <property name="rightMargin"><number>0</number></property>
-      <property name="bottomMargin"><number>0</number></property>
-      <item>
-       <widget class="QToolButton" name="previousPage">
-        <property name="toolTip"><string>Previous page</string></property>
-       </widget>
-      </item>
-      <item>
-       <widget class="QLineEdit" name="fileOffset">
-        <property name="accessibleName"><string>File offset</string></property>
-        <property name="maximumSize"><size><width>182</width><height>16777215</height></size></property>
-       </widget>
-      </item>
-      <item>
-       <widget class="QToolButton" name="nextPage">
-        <property name="toolTip"><string>Next page</string></property>
-       </widget>
-      </item>
-      <item>
-       <widget class="QLabel" name="filePageStatus">
-        <property name="textFormat"><enum>Qt::PlainText</enum></property>
-       </widget>
-      </item>
-      <item>
-       <widget class="QPushButton" name="findOwners">
-        <property name="text"><string>Find Files Here</string></property>
-       </widget>
-      </item>
-      <item>
-       <widget class="QPushButton" name="bookmarkOffset">
-        <property name="text"><string>Bookmark Range…</string></property>
-       </widget>
-      </item>
      </layout>
     </widget>
    </item>

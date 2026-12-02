@@ -292,6 +292,42 @@ private slots:
         });
         QVERIFY(live != entries.cend());
         QCOMPARE(source->readFile(0, *live, 0, 100).bytes, QByteArray("Live HFS+ file\n"));
+
+        ForensicsWidget widget(nullptr);
+        QVERIFY2(widget.addImage(path, &error), qPrintable(error));
+        auto *openInSession = widget.findChild<QPushButton *>("openInSession");
+        QVERIFY(openInSession->isEnabled());
+        const auto previousSeek = Core()->getOffset();
+        const bool previousVa = Core()->getConfigb("io.va");
+        int mappedFd = -1;
+        const auto restore = qScopeGuard([&]() {
+            if (mappedFd >= 0) {
+                RCoreLocked core = Core()->core();
+                r_io_fd_close(core->io, mappedFd);
+            }
+            Core()->setConfig("io.va", previousVa);
+            Core()->seek(previousSeek);
+        });
+        Core()->setConfig("io.va", true);
+        const int fileCount = Core()->getOpenedFiles().size();
+        QSignalSpy opened(&widget, &ForensicsWidget::sessionHexdumpRequested);
+        openInSession->click();
+        QCOMPARE(opened.size(), 1);
+        const auto address = opened.first().first().toULongLong();
+        {
+            RCoreLocked core = Core()->core();
+            const auto *map = r_io_map_get_at(core->io, address);
+            QVERIFY(map);
+            mappedFd = map->fd;
+            QCOMPARE(map->perm, R_PERM_R);
+        }
+        QCOMPARE(Core()->getOffset(), address);
+        QCOMPARE(Core()->ioRead(address + 1024, 2), QByteArray("H+"));
+        QCOMPARE(Core()->getOpenedFiles().size(), fileCount + 1);
+        openInSession->click();
+        QCOMPARE(opened.size(), 2);
+        QCOMPARE(opened.last().first().toULongLong(), address);
+        QCOMPARE(Core()->getOpenedFiles().size(), fileCount + 1);
     }
 
     void readOnlyEvidence()
@@ -504,9 +540,21 @@ private slots:
         QCOMPARE(entries->topLevelItemCount(), 1);
         entries->setCurrentItem(entries->topLevelItem(0));
         auto *tabs = widget.findChild<QTabWidget *>("inspector");
+        auto *paging = widget.findChild<QWidget *>("filePaging");
+        auto *text = widget.findChild<QPlainTextEdit *>("fileText");
         auto *hex = widget.findChild<QPlainTextEdit *>("fileHex");
-        tabs->setCurrentWidget(hex);
+        tabs->setCurrentWidget(text->parentWidget());
+        QCOMPARE(text->toPlainText(), QStringLiteral("XY"));
+        QCOMPARE(paging->parentWidget(), tabs->currentWidget());
+        QVERIFY(paging->isVisible());
+        auto *extentPage = widget.findChild<QWidget *>("extentPage");
+        tabs->setCurrentWidget(extentPage);
+        QVERIFY(!paging->isVisible());
+        QVERIFY(extentPage->findChild<QLabel *>("extentStatus")->isVisible());
+        tabs->setCurrentWidget(hex->parentWidget());
         QVERIFY(hex->toPlainText().contains("58 59"));
+        QCOMPARE(paging->parentWidget(), tabs->currentWidget());
+        QVERIFY(paging->isVisible());
         QApplication::processEvents();
         auto *viewport = entries->viewport();
         const QPoint pressPoint = entries->visualItemRect(entries->topLevelItem(0)).center();
@@ -565,8 +613,17 @@ private slots:
         QCOMPARE(bookmarkTable->topLevelItemCount(), 1);
         QCOMPARE(bookmarkTable->topLevelItem(0)->text(2), QStringLiteral("Check export provenance"));
         bookmarkTable->itemActivated(bookmarkTable->topLevelItem(0), 0);
-        QTRY_COMPARE(tabs->currentWidget()->objectName(), QStringLiteral("imageHex"));
-        QVERIFY(widget.findChild<QPlainTextEdit *>("imageHex")->toPlainText().contains("58 59"));
+        auto *imageHex = widget.findChild<QPlainTextEdit *>("imageHex");
+        QTRY_COMPARE(tabs->currentWidget(), imageHex->parentWidget());
+        QVERIFY(imageHex->toPlainText().contains("58 59"));
+        QCOMPARE(paging->parentWidget(), tabs->currentWidget());
+        QVERIFY(paging->isVisible());
+        auto *nextPage = paging->findChild<QAbstractButton *>("nextPage");
+        QVERIFY(nextPage->isEnabled());
+        nextPage->click();
+        QCOMPARE(
+            paging->findChild<QLineEdit *>("fileOffset")->text(),
+            RAddressString(mbr.size() + 3 * sector + 4096));
 #if R2_ABIVERSION >= 188
         auto *allocationPage = widget.findChild<QWidget *>("allocation");
         tabs->setCurrentWidget(allocationPage);
@@ -668,7 +725,8 @@ private:
             textArea.width()
             >= visibility->fontMetrics().horizontalAdvance(visibility->currentText()));
         QCOMPARE(entries->topLevelItemCount(), 1);
-        QCOMPARE(entries->topLevelItem(0)->text(3), QStringLiteral("Deleted"));
+        QCOMPARE(entries->headerItem()->text(3), QStringLiteral("Deleted"));
+        QCOMPARE(entries->topLevelItem(0)->text(3), QStringLiteral("Yes"));
         QTimer::singleShot(0, &widget, [&widget]() {
             auto *menu = widget.findChild<QMenu *>();
             if (!menu) {
@@ -771,7 +829,7 @@ private slots:
         auto *hex = widget.findChild<QPlainTextEdit *>("fileHex");
         QTRY_VERIFY(hex->toPlainText().contains("version1"));
         widget.findChild<QPushButton *>("returnToEntry")->click();
-        QCOMPARE(tabs->currentWidget(), hex);
+        QCOMPARE(tabs->currentWidget(), hex->parentWidget());
         QVERIFY(hex->toPlainText().contains("version3"));
 #endif
     }
@@ -860,6 +918,26 @@ private slots:
         const auto ntfsSource = Core()->openFilesystemEvidence(ntfs, &error);
         QVERIFY2(ntfsSource, qPrintable(error));
         QVERIFY(ntfsSource->volumes().first().deletedRecords);
+        ForensicsWidget widget(nullptr);
+        QVERIFY2(widget.addImage(ntfs, &error), qPrintable(error));
+        auto *entries = widget.findChild<QTreeWidget *>("entries");
+        auto *properties = widget.findChild<QPlainTextEdit *>("properties");
+        const auto mirror = entries->findItems("$MFTMirr", Qt::MatchExactly);
+        QCOMPARE(mirror.size(), 1);
+        QCOMPARE(mirror.first()->text(3), QStringLiteral("No"));
+        entries->setCurrentItem(mirror.first());
+        QVERIFY(properties->toPlainText().contains("First image offset  0x003ffe00"));
+        auto *hex = widget.findChild<QPlainTextEdit *>("fileHex");
+        widget.findChild<QTabWidget *>("inspector")->setCurrentWidget(hex->parentWidget());
+        QVERIFY(widget.findChild<QLabel *>("fileHexContext")->text().contains("0x003ffe00"));
+        const auto boot = entries->findItems("$Boot", Qt::MatchExactly);
+        QCOMPARE(boot.size(), 1);
+        entries->setCurrentItem(boot.first());
+        QVERIFY(properties->toPlainText().contains("First image offset  0x00000000"));
+        const auto volume = entries->findItems("$Volume", Qt::MatchExactly);
+        QCOMPARE(volume.size(), 1);
+        entries->setCurrentItem(volume.first());
+        QVERIFY(properties->toPlainText().contains("reported for the unnamed data stream"));
         bool readable = false;
         const auto records
             = ntfsSource->listDirectory(0, {}, &readable, Evidence::DirectoryView::DeletedRecords);

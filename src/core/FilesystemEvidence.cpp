@@ -10,6 +10,16 @@
 #include <QFileInfo>
 
 namespace {
+RIODesc *openEvidenceDescriptor(RIO *io, const QByteArray &uri)
+{
+    if (!uri.startsWith("zip0://")) {
+        return r_io_open_nomap(io, uri.constData(), R_PERM_R, 0);
+    }
+    const std::unique_ptr<RList, decltype(&r_list_free)>
+        members(r_io_open_many(io, uri.constData(), R_PERM_R, 0), r_list_free);
+    return members ? static_cast<RIODesc *>(r_list_first(members.get())) : nullptr;
+}
+
 #if R2_ABIVERSION >= 188
 FilesystemEvidence::WalkStatus walkStatus(int status)
 {
@@ -106,6 +116,76 @@ std::shared_ptr<FilesystemEvidence> IaitoCore::openFilesystemEvidence(
 {
     auto evidence = std::shared_ptr<FilesystemEvidence>(new FilesystemEvidence(path));
     return evidence->open(error) ? evidence : nullptr;
+}
+
+RVA IaitoCore::mapFilesystemEvidence(const FilesystemEvidence &source, RVA offset)
+{
+    RCoreLocked core = this->core();
+    if (!core || currentlyDebugging || offset >= source.size()) {
+        return RVA_INVALID;
+    }
+    auto *io = core->io;
+    RIODesc *descriptor = nullptr;
+    bool opened = false;
+    const int previousFd = io->desc ? io->desc->fd : -1;
+    if (source.sessionImage) {
+        descriptor = r_io_desc_get(io, source.sessionImage->fd);
+        if (!source.sessionImage->matches(descriptor)) {
+            return RVA_INVALID;
+        }
+    } else {
+        for (int fd = r_io_fd_get_lowest(io); fd >= 0; fd = r_io_fd_get_next(io, fd)) {
+            auto *candidate = r_io_desc_get(io, fd);
+            if (candidate && (candidate->perm & R_PERM_RW) == R_PERM_R
+                && source.descriptorUri == candidate->uri
+                && r_io_desc_size(candidate) == source.size()) {
+                descriptor = candidate;
+                break;
+            }
+        }
+        if (!descriptor) {
+            descriptor = openEvidenceDescriptor(io, source.imageUri);
+            opened = descriptor != nullptr;
+            if (opened && io->va && previousFd >= 0) {
+                r_io_use_fd(io, previousFd);
+            }
+        }
+    }
+    if (!descriptor) {
+        return RVA_INVALID;
+    }
+    const int fd = descriptor->fd;
+    if (!io->va && r_io_desc_size(descriptor) == source.size()) {
+        return r_io_use_fd(io, fd) ? offset : RVA_INVALID;
+    }
+    const std::unique_ptr<RList, decltype(&r_list_free)>
+        maps(r_io_map_get_by_fd(io, fd), r_list_free);
+    RListIter *iter;
+    RIOMap *map;
+    IaitoRListForeach(maps.get(), iter, RIOMap, map)
+    {
+        if ((map->perm & R_PERM_RW) == R_PERM_R && offset >= map->delta
+            && offset - map->delta < r_io_map_size(map)) {
+            const RVA address = r_io_map_begin(map) + (offset - map->delta);
+            if (r_io_map_get_at(io, address) == map) {
+                return address;
+            }
+        }
+    }
+    ut64 base = 0;
+    const bool mapped = r_io_desc_size(descriptor) == source.size()
+                        && r_io_map_locate(io, &base, source.size(), 0x1000)
+                        && r_io_map_add(io, fd, R_PERM_R, 0, base, source.size());
+    if (!mapped) {
+        if (opened) {
+            r_io_fd_close(io, fd);
+            if (previousFd >= 0) {
+                r_io_use_fd(io, previousFd);
+            }
+        }
+        return RVA_INVALID;
+    }
+    return base + offset;
 }
 
 std::shared_ptr<FilesystemEvidence> IaitoCore::openSessionFilesystemEvidence(
@@ -260,16 +340,8 @@ bool FilesystemEvidence::open(QString *error)
 #else
     const QByteArray encodedPath = QFile::encodeName(imagePath);
 #endif
-    RIODesc *descriptor;
-    if (zip) {
-        const QByteArray uri = "zip0://" + encodedPath;
-        const std::unique_ptr<RList, decltype(&r_list_free)>
-            members(r_io_open_many(io, uri.constData(), R_PERM_R, 0), r_list_free);
-        descriptor = members ? static_cast<RIODesc *>(r_list_first(members.get())) : nullptr;
-    } else {
-        const QByteArray uri = (gzip ? "gzip://" : "file://") + encodedPath;
-        descriptor = r_io_open(io, uri.constData(), R_PERM_R, 0);
-    }
+    imageUri = (zip ? "zip0://" : gzip ? "gzip://" : "file://") + encodedPath;
+    auto *descriptor = openEvidenceDescriptor(io, imageUri);
     if (!descriptor) {
         if (gzip || zip) {
             return fail(
@@ -281,6 +353,7 @@ bool FilesystemEvidence::open(QString *error)
     if (!imageSize || imageSize == UT64_MAX) {
         return fail(QT_TRANSLATE_NOOP("FilesystemEvidence", "Cannot determine the image size."));
     }
+    descriptorUri = descriptor->uri;
     r_io_bind(io, &fs->iob);
     discoverVolumes();
     return true;
@@ -501,7 +574,9 @@ QList<FilesystemEvidence::Entry> FilesystemEvidence::listDirectory(
         entry.namedStream = volume.namedStreams && path.endsWith("/..namedfork");
 #if R2_ABIVERSION >= 187
         entry.id = file->id;
-        entry.firstOffset = file->off;
+        if (file->off >= volume.start && file->off - volume.start < volume.length) {
+            entry.firstOffset = file->off;
+        }
         entry.deleted = file->flags & R_FS_FILE_DELETED;
         entry.inferredName = file->flags & R_FS_FILE_HEURISTIC;
         entry.conflict = file->flags & R_FS_FILE_CONFLICT;
@@ -644,7 +719,7 @@ FilesystemEvidence::FilePage FilesystemEvidence::readFile(
 {
     const std::lock_guard lock(ioMutex);
     FilePage page;
-    if (limit <= 0 || entry.directory) {
+    if (limit < 0 || entry.directory) {
         return page;
     }
     auto *file = openEntry(index, entry, MappingMethod::Retained);
@@ -653,7 +728,13 @@ FilesystemEvidence::FilePage FilesystemEvidence::readFile(
     }
     page.opened = true;
     page.size = file->size;
-    if (offset < page.size) {
+#if R2_ABIVERSION >= 187
+    const auto &volume = imageVolumes.at(index);
+    if (page.size && file->off >= volume.start && file->off - volume.start < volume.length) {
+        page.firstOffset = file->off;
+    }
+#endif
+    if (limit > 0 && offset < page.size) {
         const auto request = int(qMin<quint64>(limit, page.size - offset));
         page.bytes = readOpenFile(file, offset, request, file->data != nullptr);
         page.error = page.bytes.size() != request;

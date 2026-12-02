@@ -194,9 +194,9 @@ ForensicsWidget::ForensicsWidget(MainWindow *main)
     ui->inspection->setStretchFactor(0, 2);
     ui->inspection->setStretchFactor(1, 1);
     ui->entries->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-    ui->entries->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    ui->entries->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-    ui->entries->header()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
+    for (int column = 1; column < ui->entries->columnCount(); ++column) {
+        ui->entries->header()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
+    }
     ui->entries->header()->setStretchLastSection(false);
     ui->entries->setSortingEnabled(true);
     ui->entries->sortByColumn(0, Qt::AscendingOrder);
@@ -208,7 +208,6 @@ ForensicsWidget::ForensicsWidget(MainWindow *main)
     ui->fileText->setFont(mono);
     ui->fileHex->setFont(mono);
     ui->imageHex->setFont(mono);
-    ui->filePaging->hide();
     ui->versionBanner->hide();
     const int versionTab = ui->inspector->indexOf(ui->versionPage);
     ui->inspector->setTabEnabled(versionTab, false);
@@ -227,10 +226,10 @@ ForensicsWidget::ForensicsWidget(MainWindow *main)
         this,
         &ForensicsWidget::updateVersionActions);
     connect(ui->previewVersion, &QPushButton::clicked, this, [this]() {
-        inspectVersion(ui->fileHex);
+        inspectVersion(ui->fileHexPage);
     });
     connect(ui->versions, &QTreeWidget::itemActivated, this, [this]() {
-        inspectVersion(ui->fileHex);
+        inspectVersion(ui->fileHexPage);
     });
     connect(ui->versionExtents, &QPushButton::clicked, this, [this]() {
         inspectVersion(ui->extentPage);
@@ -248,6 +247,11 @@ ForensicsWidget::ForensicsWidget(MainWindow *main)
     ui->previousPage->setIcon(style()->standardIcon(QStyle::SP_ArrowLeft));
     ui->nextPage->setIcon(style()->standardIcon(QStyle::SP_ArrowRight));
     connect(ui->openImage, &QPushButton::clicked, this, &ForensicsWidget::openImage);
+    connect(ui->openInSession, &QPushButton::clicked, this, [this]() {
+        if (sourceIndex >= 0) {
+            openImageInSession(imageOffset < sources.at(sourceIndex)->size() ? imageOffset : 0);
+        }
+    });
     connect(
         this,
         &IaitoDockWidget::becameVisibleToUser,
@@ -264,12 +268,14 @@ ForensicsWidget::ForensicsWidget(MainWindow *main)
         updateExtents();
     });
     connect(ui->previousPage, &QToolButton::clicked, this, [this]() {
-        auto &offset = ui->inspector->currentWidget() == ui->imageHex ? imageOffset : fileOffset;
+        auto &offset = ui->inspector->currentWidget() == ui->imageHexPage ? imageOffset
+                                                                          : fileOffset;
         offset = offset > PageBytes ? offset - PageBytes : 0;
         updateFilePreview();
     });
     connect(ui->nextPage, &QToolButton::clicked, this, [this]() {
-        auto &offset = ui->inspector->currentWidget() == ui->imageHex ? imageOffset : fileOffset;
+        auto &offset = ui->inspector->currentWidget() == ui->imageHexPage ? imageOffset
+                                                                          : fileOffset;
         offset += PageBytes;
         updateFilePreview();
     });
@@ -277,7 +283,7 @@ ForensicsWidget::ForensicsWidget(MainWindow *main)
         bool ok;
         const quint64 offset = ui->fileOffset->text().trimmed().toULongLong(&ok, 0);
         if (ok) {
-            (ui->inspector->currentWidget() == ui->imageHex ? imageOffset : fileOffset) = offset;
+            (ui->inspector->currentWidget() == ui->imageHexPage ? imageOffset : fileOffset) = offset;
             updateFilePreview();
         } else {
             ui->filePageStatus->setText(tr("Enter a decimal or hexadecimal offset."));
@@ -404,6 +410,14 @@ ForensicsWidget::ForensicsWidget(MainWindow *main)
 #endif
         }
 #endif
+        if (entry.firstOffset < sources.at(sourceIndex)->size()) {
+            menu.addAction(tr("Show in Image Hex"), this, [this, entry]() {
+                goToImageOffset(entry.firstOffset);
+            });
+            menu.addAction(tr("Open in Hexdump"), this, [this, entry]() {
+                openImageInSession(entry.firstOffset);
+            });
+        }
         menu.addSeparator();
         menu.addAction(
             tr("Properties…"), this, [this, name = entry.name, fields = entryProperties(entry)]() {
@@ -449,13 +463,31 @@ void ForensicsWidget::openImage()
     if (job) {
         return;
     }
-    const QString path = Iaito::getOpenFileName(this, tr("Open Evidence Image"), {});
+    const QString path = Iaito::getOpenFileName(this, tr("Add Image"), {});
     if (!path.isEmpty()) {
         QString error;
         if (!addImage(path, &error)) {
-            QMessageBox::warning(this, tr("Open Evidence Image"), error);
+            QMessageBox::warning(this, tr("Add Image"), error);
         }
     }
+}
+
+void ForensicsWidget::openImageInSession(RVA offset)
+{
+    if (job || sourceIndex < 0) {
+        return;
+    }
+    const auto source = sources.at(sourceIndex);
+    const RVA address = Core()->mapFilesystemEvidence(*source, offset);
+    if (address == RVA_INVALID) {
+        ui->status->setText(tr("Could not open the image in the current radare2 session."));
+        return;
+    }
+    Core()->seek(address);
+    Core()->triggerRefreshAll();
+    ui->status->setText(tr("Image offset %1 opened at session address %2.")
+                            .arg(RAddressString(offset), RAddressString(address)));
+    emit sessionHexdumpRequested(address);
 }
 
 bool ForensicsWidget::addImage(const QString &path, QString *error)
@@ -611,6 +643,7 @@ void ForensicsWidget::showEvidenceItem(QTreeWidgetItem *item)
     sourceIndex = image ? ui->evidence->indexOfTopLevelItem(image) : -1;
     ui->verifySource->setEnabled(item != nullptr);
     const auto source = item ? sources.at(sourceIndex) : nullptr;
+    ui->openInSession->setEnabled(source && !job);
     const QVariant selectedVolume = item ? item->data(0, VolumeRole) : QVariant();
     volumeIndex = selectedVolume.isValid() ? selectedVolume.toInt() : -1;
     ui->allocation->setVolume(volumeIndex >= 0 ? &source->volumes().at(volumeIndex) : nullptr);
@@ -725,15 +758,18 @@ void ForensicsWidget::populateDirectory(
     const QList<FilesystemEvidence::Entry> &entries, bool readable)
 {
     for (const auto &entry : entries) {
-        const QString status = entry.conflict                        ? tr("Conflict")
-                               : entry.deleted && entry.inferredName ? tr("Inferred")
-                               : entry.deleted                       ? tr("Deleted")
-                                                                     : QString();
+        const QString status = entry.conflict       ? tr("Conflict")
+                               : entry.inferredName ? tr("Inferred")
+                               : entry.partial      ? tr("Partial")
+                                                    : QString();
         auto *item = new EvidenceEntryItem(
             ui->entries,
             {entry.name,
-             entry.directory ? QString() : QLocale().toString(entry.size),
+             entry.directory                    ? QString()
+             : entry.type == 's' && !entry.size ? QStringLiteral("—")
+                                                : QLocale().toString(entry.size),
              entryTypeName(entry.type),
+             entry.deleted ? tr("Yes") : tr("No"),
              status});
         item->setData(1, ByteSizeRole, QVariant::fromValue(entry.size));
         item->setIcon(
@@ -754,7 +790,19 @@ void ForensicsWidget::showEntry(QTreeWidgetItem *item)
     ui->versions->clear();
     QString details = volumeProperties;
     if (item) {
-        const auto entry = item->data(0, EntryRole).value<FilesystemEvidence::Entry>();
+        auto entry = item->data(0, EntryRole).value<FilesystemEvidence::Entry>();
+        if (!entry.directory && !entry.deleted && (entry.firstOffset == UT64_MAX || !entry.size)) {
+            const auto info = sources.at(sourceIndex)->readFile(volumeIndex, entry, 0, 0);
+            if (info.opened && (entry.firstOffset != info.firstOffset || entry.size != info.size)) {
+                entry.firstOffset = info.firstOffset;
+                entry.size = info.size;
+                item->setData(0, EntryRole, QVariant::fromValue(entry));
+                item->setData(1, ByteSizeRole, QVariant::fromValue(entry.size));
+                if (entry.type != 's' || entry.size) {
+                    item->setText(1, QLocale().toString(entry.size));
+                }
+            }
+        }
         QStringList lines;
         for (const auto &[label, value] : entryProperties(entry)) {
             lines.append(label + QStringLiteral("  ") + value);
@@ -935,11 +983,19 @@ QList<QPair<QString, QString>> ForensicsWidget::entryProperties(
     using View = FilesystemEvidence::DirectoryView;
     const auto view = View(ui->visibleEntries->currentData().toInt());
     const bool recordView = view == View::FreeInodes || view == View::DeletedRecords;
+    QString size = byteCount(entry.size);
+    if (!entry.size && !entry.directory) {
+        if (volume.filesystem == QLatin1String("ntfs") && !entry.namedStream) {
+            size = tr("%1 reported for the unnamed data stream").arg(size);
+        } else if (entry.type == 's') {
+            size = tr("No size reported");
+        }
+    }
     QList<QPair<QString, QString>> properties{
         {tr("Name"), entry.name},
         {recordView ? tr("Path in record view") : tr("Path"), QString::fromUtf8(entry.path)},
         {tr("Type"), entryTypeName(entry.type)},
-        {tr("Size"), byteCount(entry.size)},
+        {tr("Size"), size},
         {tr("Image"), source->path()},
         {tr("Volume"), volume.partition},
         {tr("Filesystem"), volume.filesystem},
@@ -987,6 +1043,7 @@ void ForensicsWidget::showEntryProperties(
     auto *content = new QWidget;
     auto *form = new QFormLayout(content);
     form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     for (const auto &[label, value] : properties) {
         auto *text = new QLabel;
         text->setTextFormat(Qt::PlainText);
@@ -1012,15 +1069,19 @@ void ForensicsWidget::showEntryProperties(
 void ForensicsWidget::updateFilePreview()
 {
     auto *tab = ui->inspector->currentWidget();
-    const bool image = tab == ui->imageHex;
-    const bool hex = image || tab == ui->fileHex;
-    const bool content = hex || tab == ui->fileText;
+    const bool image = tab == ui->imageHexPage;
+    const bool hex = image || tab == ui->fileHexPage;
+    const bool content = hex || tab == ui->fileTextPage;
     ui->versionBanner->setVisible(activeVersion && !image && (content || tab == ui->extentPage));
-    ui->filePaging->setVisible(content);
     if (!content) {
         return;
     }
-    auto *preview = static_cast<QPlainTextEdit *>(tab);
+    if (auto *parent = ui->filePaging->parentWidget(); parent != tab) {
+        parent->layout()->removeWidget(ui->filePaging);
+        tab->layout()->addWidget(ui->filePaging);
+        ui->filePaging->show();
+    }
+    auto *preview = image ? ui->imageHex : hex ? ui->fileHex : ui->fileText;
     const quint64 offset = image ? imageOffset : fileOffset;
     preview->clear();
     ui->fileOffset->setText(RAddressString(offset));
@@ -1037,6 +1098,10 @@ void ForensicsWidget::updateFilePreview()
                               : FilesystemEvidence::Entry();
     const bool hasFile = image ? sourceIndex >= 0 : item && !entry.directory;
     ui->fileOffset->setEnabled(hasFile);
+    auto *context = image ? ui->imageHexContext : ui->fileHexContext;
+    if (hex) {
+        context->setVisible(hasFile);
+    }
     if (!hasFile) {
         ui->filePageStatus->setText(
             image ? tr("Open an image to inspect its bytes.")
@@ -1044,6 +1109,23 @@ void ForensicsWidget::updateFilePreview()
         return;
     }
     const auto &source = sources.at(sourceIndex);
+    if (image) {
+        context->setText(tr("%1 · Image offset %2")
+                             .arg(QFileInfo(source->path()).fileName(), RAddressString(offset)));
+        context->setToolTip(source->path());
+    } else if (hex) {
+        const QString state = entry.version   ? tr("Retained version")
+                              : entry.deleted ? tr("Deleted")
+                                              : tr("Live");
+        const QString path = entry.path.isEmpty() ? entry.name : QString::fromUtf8(entry.path);
+        QString description
+            = tr("%1 · %2 · File offset %3").arg(path, state, RAddressString(offset));
+        if (!entry.size && !entry.namedStream
+            && source->volumes().at(volumeIndex).filesystem == QLatin1String("ntfs")) {
+            description += tr(" · Unnamed data stream");
+        }
+        context->setText(description);
+    }
     if (!image && (entry.version || (entry.deleted && R2_ABIVERSION >= 188))) {
         const auto page = std::make_shared<FilesystemEvidence::FilePage>();
         const auto ready = std::make_shared<bool>(false);
@@ -1084,6 +1166,11 @@ void ForensicsWidget::displayFilePage(
         ui->filePageStatus->setText(tr("The selected file could not be opened."));
         return;
     }
+    if (hex && !image && page.firstOffset != UT64_MAX) {
+        ui->fileHexContext->setText(
+            tr("%1 · First image offset %2")
+                .arg(ui->fileHexContext->text(), RAddressString(page.firstOffset)));
+    }
     ui->previousPage->setEnabled(offset > 0);
     if (offset > page.size) {
         ui->filePageStatus->setText(tr("The offset is beyond the end."));
@@ -1109,10 +1196,10 @@ void ForensicsWidget::displayFilePage(
 void ForensicsWidget::goToImageOffset(quint64 offset)
 {
     imageOffset = offset;
-    if (ui->inspector->currentWidget() == ui->imageHex) {
+    if (ui->inspector->currentWidget() == ui->imageHexPage) {
         updateFilePreview();
     } else {
-        ui->inspector->setCurrentWidget(ui->imageHex);
+        ui->inspector->setCurrentWidget(ui->imageHexPage);
     }
 }
 
@@ -1259,9 +1346,9 @@ void ForensicsWidget::startJob(
     }
     job = QSharedPointer<ForensicsTask>::create(title, std::move(work));
     ui->workspace->setEnabled(false);
-    ui->filePaging->setEnabled(false);
     ui->versionBanner->setEnabled(false);
     ui->openImage->setEnabled(false);
+    ui->openInSession->setEnabled(false);
     ui->up->setEnabled(false);
     ui->visibleEntries->setEnabled(false);
     ui->exportFiles->setEnabled(false);
@@ -1286,9 +1373,9 @@ void ForensicsWidget::startJob(
         const bool cancelled = job->cancelled();
         job.clear();
         ui->workspace->setEnabled(true);
-        ui->filePaging->setEnabled(true);
         ui->versionBanner->setEnabled(true);
         ui->openImage->setEnabled(true);
+        ui->openInSession->setEnabled(sourceIndex >= 0);
         ui->up->setEnabled(!directories.isEmpty());
         ui->visibleEntries->setEnabled(ui->visibleEntries->count() > 1);
         ui->exportFiles->setEnabled(!selectedFiles().isEmpty());

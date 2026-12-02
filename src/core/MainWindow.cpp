@@ -2051,12 +2051,15 @@ void MainWindow::initDocks()
            filesystemDock = new FilesystemWidget(this),
            forensicsDock,
            mapsDock = new MapsWidget(this)};
-    auto *openEvidence = new QAction(tr("Open Evidence Image…"), this);
+    auto *openEvidence = new QAction(tr("Add Image to Forensics…"), this);
     ui->menuFile->insertAction(ui->actionManageAddressSpace, openEvidence);
     connect(openEvidence, &QAction::triggered, forensicsDock, [this]() {
         forensicsDock->show();
         forensicsDock->raise();
         forensicsDock->openImage();
+    });
+    connect(forensicsDock, &ForensicsWidget::sessionHexdumpRequested, this, [this]() {
+        showMemoryWidget(MemoryWidgetType::Hexdump);
     });
 #if QT_CONFIG(process) && !defined(Q_OS_IOS) && !defined(Q_OS_ANDROID)
     comparisonDock = new BinaryComparisonWidget(this);

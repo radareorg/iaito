@@ -128,6 +128,7 @@ public:
     {
         QByteArray bytes;
         quint64 size = 0;
+        quint64 firstOffset = UT64_MAX;
         bool opened = false;
         bool error = false;
     };
@@ -180,6 +181,7 @@ public:
         quint64 directoryId = UT64_MAX) const;
     VersionList listVersions(int index, const Entry &entry, const Progress &progress = {}) const;
     static Entry versionEntry(const Entry &entry, const Version &version);
+    // A zero limit returns the file metadata without reading its contents.
     FilePage readFile(int index, const Entry &entry, quint64 offset, int limit) const;
     FilePage readImage(quint64 offset, int limit) const;
     QByteArray imageSha256(const Progress &progress = {}) const;
@@ -223,6 +225,8 @@ private:
     SearchResult findNames(int index, const QString &pattern, const Progress &progress) const;
 
     QString imagePath;
+    QByteArray imageUri;
+    QByteArray descriptorUri;
     std::unique_ptr<SessionImage> sessionImage;
     quint64 imageSize = 0;
     QList<Volume> imageVolumes;
