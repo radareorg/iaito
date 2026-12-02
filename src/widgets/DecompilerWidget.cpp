@@ -143,7 +143,6 @@ DecompilerWidget::DecompilerWidget(MainWindow *main)
     connectCursorPositionChanged(true);
     connect(seekable, &IaitoSeekable::seekableSeekChanged, this, &DecompilerWidget::seekChanged);
     connect(Core(), &IaitoCore::breakpointsChanged, this, &DecompilerWidget::updateBreakpoints);
-    mCtxMenu->addSeparator();
     using ContextMenuIcons::Icon;
     using ContextMenuIcons::setIcon;
     auto *findAction = new QAction(tr("Find"), this);
@@ -151,7 +150,6 @@ DecompilerWidget::DecompilerWidget(MainWindow *main)
     findAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     findAction->setAutoRepeat(false);
     connect(findAction, &QAction::triggered, this, &DecompilerWidget::showFindBar);
-    mCtxMenu->insertAction(mCtxMenu->actions().first(), findAction);
     ui->findEdit->installEventFilter(this);
     connect(ui->findEdit, &QLineEdit::textChanged, this, [this]() { updateFindMatches(true); });
     connect(ui->findPrevious, &QToolButton::clicked, this, [this]() { stepFindMatch(true); });
@@ -167,14 +165,15 @@ DecompilerWidget::DecompilerWidget(MainWindow *main)
 #endif
         ui->textEdit->addAction(action);
     };
-    auto *followAction = new QAction(tr("Follow reference"), this);
+    auto *followAction = new QAction(tr("Go to Reference"), this);
     bindEditorAction("decompiler.followReference", followAction);
     setIcon(this, followAction, Icon::Navigation, QColor(103, 80, 164));
     connect(followAction, &QAction::triggered, this, &DecompilerWidget::seekToReference);
-    mCtxMenu->insertAction(mCtxMenu->actions().first(), followAction);
+    mCtxMenu->addNavigationActions(followAction, findAction);
 
     const QColor foldingColor(191, 128, 32);
-    QMenu *foldingMenu = mCtxMenu->addMenu(tr("Code folding"));
+    QMenu *viewMenu = mCtxMenu->viewOptionsMenu();
+    QMenu *foldingMenu = viewMenu->addMenu(tr("Code Folding"));
     setIcon(this, foldingMenu->menuAction(), Icon::Fold, foldingColor);
     QAction *toggleFoldAction = foldingMenu->addAction(
         tr("Collapse/expand block"), ui->textEdit, &DecompilerTextEdit::toggleFoldAtCursor);
@@ -200,7 +199,8 @@ DecompilerWidget::DecompilerWidget(MainWindow *main)
         updateSelection();
         refreshDecompilerHover();
     });
-    mCtxMenu->addAction(&syncAction);
+    viewMenu->addSeparator();
+    viewMenu->addAction(&syncAction);
     setIcon(this, &syncAction, Icon::Sync, QColor(103, 80, 164));
     auto menuActions = mCtxMenu->actions();
     menuActions.removeOne(followAction);

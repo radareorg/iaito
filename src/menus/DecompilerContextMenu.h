@@ -24,6 +24,8 @@ public:
     DecompilerContextMenu(QWidget *parent, MainWindow *mainWindow);
     ~DecompilerContextMenu();
 
+    void addNavigationActions(QAction *followReference, QAction *find);
+    QMenu *viewOptionsMenu() const;
     bool getIsTogglingBreakpoints();
     void setToken(std::optional<Token> token);
     RVA getFirstOffsetInLine();
@@ -95,10 +97,12 @@ private:
     QAction actionCopyReferenceAddress;
     QAction actionCopyDeepLink;
     QAction actionEditAnnotation;
-    QAction *copySeparator;
+    QMenu *copyMenu;
+    QMenu *editingMenu;
+    QMenu *viewMenu;
 
     QAction actionShowInSubmenu;
-    QList<QAction *> showTargetMenuActions;
+    QAction actionShowReferenceInSubmenu;
 
     QAction actionAddComment;
     QAction actionDeleteComment;
@@ -113,7 +117,6 @@ private:
     QAction actionShowAddress;
     QAction actionShowDisassembly;
 
-    QMenu *breakpointMenu;
     QAction actionToggleBreakpoint;
     QAction actionAdvancedBreakpoint;
 
@@ -137,8 +140,6 @@ private:
     // Set actions
     void setActionCopy();
 
-    void setActionShowInSubmenu();
-
     void setActionAddComment();
     void setActionDeleteComment();
 
@@ -158,18 +159,9 @@ private:
     void setActionSetPC();
 
     // Add Menus
-    void addBreakpointMenu();
     void addDebugMenu();
 
-    /**
-     * @brief Updates targeted "Show in" menu.
-     *
-     * Removes all actions from the existing targeted "show in" menu. If
-     * the token represents an item that has an address assigned to it,
-     * insert actions compatible with the type of this item in the targeted
-     * "Show in" menu.
-     */
-    void updateTargetMenuActions();
+    void updateShowInMenus();
 
     /**
      * @brief Check if the token is a reference (function name,

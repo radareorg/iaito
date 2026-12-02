@@ -194,6 +194,10 @@ private slots:
         auto *assemblyAction = menu->findChild<QAction *>("actionShowDisassembly");
         QVERIFY(addressAction && addressAction->isCheckable());
         QVERIFY(assemblyAction && assemblyAction->isCheckable());
+        auto *viewMenu = menu->viewOptionsMenu();
+        QVERIFY(menu->actions().contains(viewMenu->menuAction()));
+        QVERIFY(viewMenu->actions().contains(addressAction));
+        QVERIFY(viewMenu->actions().contains(assemblyAction));
         QVERIFY(!addressAction->isChecked());
         QVERIFY(!assemblyAction->isChecked());
         if (addresses) {
@@ -271,13 +275,10 @@ private slots:
             edit->setTextCursor(cursor);
             auto *menu = widget.contextMenu();
             QVERIFY(QMetaObject::invokeMethod(menu, "aboutToShowSlot", Qt::DirectConnection));
-            QAction *copyReference = nullptr;
-            for (QAction *action : menu->actions()) {
-                if (action->text().startsWith("Copy address of")) {
-                    copyReference = action;
-                }
-            }
+            auto *copyReference = menu->findChild<QAction *>("actionCopyReferenceAddress");
             QVERIFY(copyReference && copyReference->isVisible());
+            QVERIFY(!menu->actions().contains(copyReference));
+            QVERIFY(widget.actions().contains(copyReference));
             copyReference->trigger();
             QCOMPARE(QApplication::clipboard()->text(), RAddressString(0x20));
 
@@ -746,6 +747,7 @@ private slots:
         QVERIFY(comment && comment->isVisible() && comment->isEnabled());
         QVERIFY(remove);
         QCOMPARE(comment->text(), QString("Add Comment"));
+        QVERIFY(!menu->actions().contains(remove));
 
         const auto editComment = [&](const QString &text) {
             if (keyboard) {
@@ -854,7 +856,10 @@ private slots:
         widget.setDisassemblyColumnVisible(true);
         auto *menu = widget.contextMenu();
         auto *rename = menu->findChild<QAction *>("actionRenameThingHere");
-        QVERIFY(rename);
+        auto *comment = menu->findChild<QAction *>("actionAddComment");
+        QVERIFY(rename && comment);
+        QCOMPARE(menu->actions().value(0), rename);
+        QCOMPARE(menu->actions().value(1), comment);
         auto fillRename = [](const QString &oldName, const QString &newName) {
             auto *dialog = qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
             if (!dialog || dialog->textValue() != oldName) {
@@ -891,7 +896,7 @@ private slots:
         bool renamed = false;
         QTimer::singleShot(0, [&] {
             if (!rename->isVisible() || !rename->isEnabled()
-                || rename->text() != "Rename function original_callee") {
+                || rename->text() != "Rename Function...") {
                 menu->close();
                 return;
             }

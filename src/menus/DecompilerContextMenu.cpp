@@ -23,43 +23,39 @@ DecompilerContextMenu::DecompilerContextMenu(QWidget *parent, MainWindow *mainWi
     , firstOffsetInLine(RVA_INVALID)
     , isTogglingBreakpoints(false)
     , actionCopy(tr("Copy"), this)
-    , actionCopyInstructionAddress(tr("Copy address (<address>)"), this)
-    , actionCopyReferenceAddress(tr("Copy address of [flag] (<address>)"), this)
-    , actionCopyDeepLink(tr("Copy deep link"), this)
-    , actionEditAnnotation(tr("Edit annotation"), this)
-    , actionShowInSubmenu(tr("Show in"), this)
+    , actionCopyInstructionAddress(tr("Line Address"), this)
+    , actionCopyReferenceAddress(tr("Reference Address"), this)
+    , actionCopyDeepLink(tr("Link to Line"), this)
+    , actionEditAnnotation(tr("Edit Function Annotation..."), this)
+    , actionShowInSubmenu(tr("Show Line In"), this)
+    , actionShowReferenceInSubmenu(tr("Show Reference In"), this)
     , actionAddComment(tr("Add Comment"), this)
-    , actionDeleteComment(tr("Delete comment"), this)
-    , actionRenameThingHere(tr("Rename function at cursor"), this)
-    , actionDeleteName(tr("Delete <name>"), this)
-    , actionEditFunctionVariables(tr("Edit variable <name of variable>"), this)
-    , actionFunctionDetails(tr("Function details..."), this)
-    , actionXRefs(tr("Show X-Refs"), this)
-    , actionShowAddress(tr("Show addresses"), this)
-    , actionShowDisassembly(tr("Show disassembly"), this)
-    , actionToggleBreakpoint(tr("Add/remove breakpoint"), this)
-    , actionAdvancedBreakpoint(tr("Advanced breakpoint"), this)
+    , actionDeleteComment(tr("Delete Comment"), this)
+    , actionRenameThingHere(tr("Rename..."), this)
+    , actionDeleteName(tr("Remove Label"), this)
+    , actionEditFunctionVariables(tr("Edit Variable..."), this)
+    , actionFunctionDetails(tr("Function Details..."), this)
+    , actionXRefs(tr("Cross-References..."), this)
+    , actionShowAddress(tr("Show Addresses"), this)
+    , actionShowDisassembly(tr("Show Disassembly"), this)
+    , actionToggleBreakpoint(tr("Add Breakpoint"), this)
+    , actionAdvancedBreakpoint(tr("Advanced Breakpoint"), this)
     , breakpointsInLineMenu(new QMenu(this))
-    , actionContinueUntil(tr("Continue until line"), this)
+    , actionContinueUntil(tr("Continue to Line"), this)
     , actionSetPC(tr("Set PC"), this)
 {
-    setActionCopy(); // Sets all three copy actions
+    setActionRenameThingHere();
+    setActionAddComment();
     addSeparator();
 
-    setActionShowInSubmenu();
-    copySeparator = addSeparator();
-
-    setActionAddComment();
-    setActionDeleteComment();
-
-    setActionRenameThingHere();
-    setActionDeleteName();
-
     setActionXRefs();
-    setActionShowAddress();
-    setActionShowDisassembly();
+    addAction(&actionShowInSubmenu);
+    addAction(&actionShowReferenceInSubmenu);
+    addSeparator();
 
-    setActionEditFunctionVariables();
+    setActionCopy();
+    addSeparator();
+
     actionFunctionDetails.setObjectName(QStringLiteral("actionFunctionDetails"));
     addAction(&actionFunctionDetails);
     connect(&actionFunctionDetails, &QAction::triggered, this, [this] {
@@ -70,12 +66,16 @@ DecompilerContextMenu::DecompilerContextMenu(QWidget *parent, MainWindow *mainWi
         }
     });
 
-    addSeparator();
-    addBreakpointMenu();
+    editingMenu = addMenu(tr("More Editing"));
+    setActionEditFunctionVariables();
+    editingMenu->addAction(&actionEditAnnotation);
+    setActionDeleteComment();
+    setActionDeleteName();
+
+    viewMenu = addMenu(tr("View Options"));
+    setActionShowAddress();
+    setActionShowDisassembly();
     addDebugMenu();
-    addAction(&actionEditAnnotation);
-    // actionEditAnnotation.setVisible(true);
-    // actionEditAnnotation.setEnabled(true);
 
     using ContextMenuIcons::Icon;
     using ContextMenuIcons::setIcon;
@@ -87,20 +87,23 @@ DecompilerContextMenu::DecompilerContextMenu(QWidget *parent, MainWindow *mainWi
     const QColor debugColor(216, 88, 64);
 
     setIcon(this, &actionCopy, Icon::Copy, copyColor);
+    setIcon(this, copyMenu->menuAction(), Icon::Copy, copyColor);
     setIcon(this, &actionCopyInstructionAddress, Icon::Copy, copyColor);
     setIcon(this, &actionCopyReferenceAddress, Icon::Copy, copyColor);
     setIcon(this, &actionCopyDeepLink, Icon::Copy, copyColor);
     setIcon(this, &actionShowInSubmenu, Icon::Navigation, navigationColor);
+    setIcon(this, &actionShowReferenceInSubmenu, Icon::Navigation, navigationColor);
     setIcon(this, &actionAddComment, Icon::Comment, annotationColor);
     setIcon(this, &actionDeleteComment, Icon::Delete, debugColor);
     setIcon(this, &actionRenameThingHere, Icon::Rename, annotationColor);
     setIcon(this, &actionDeleteName, Icon::Delete, debugColor);
     setIcon(this, &actionEditFunctionVariables, Icon::Edit, analysisColor);
+    setIcon(this, editingMenu->menuAction(), Icon::Edit, annotationColor);
     setIcon(this, &actionFunctionDetails, Icon::Edit, analysisColor);
     setIcon(this, &actionXRefs, Icon::XRefs, analysisColor);
+    setIcon(this, viewMenu->menuAction(), Icon::View, viewColor);
     setIcon(this, &actionShowAddress, Icon::View, viewColor);
     setIcon(this, &actionShowDisassembly, Icon::View, viewColor);
-    setIcon(this, breakpointMenu->menuAction(), Icon::Breakpoint, debugColor);
     setIcon(this, &actionToggleBreakpoint, Icon::Breakpoint, debugColor);
     setIcon(this, &actionAdvancedBreakpoint, Icon::Edit, debugColor);
     setIcon(this, debugMenu->menuAction(), Icon::Debug, debugColor);
@@ -109,6 +112,10 @@ DecompilerContextMenu::DecompilerContextMenu(QWidget *parent, MainWindow *mainWi
     setIcon(this, &actionEditAnnotation, Icon::Edit, annotationColor);
 
     setShortcutContextInActions(this);
+    // Keep these shortcuts active in the editor after moving them into submenus.
+    if (parent) {
+        parent->addActions({&actionCopyReferenceAddress, &actionEditFunctionVariables});
+    }
 
     connect(
         &actionEditAnnotation,
@@ -120,6 +127,17 @@ DecompilerContextMenu::DecompilerContextMenu(QWidget *parent, MainWindow *mainWi
 }
 
 DecompilerContextMenu::~DecompilerContextMenu() {}
+
+void DecompilerContextMenu::addNavigationActions(QAction *followReference, QAction *find)
+{
+    insertAction(&actionXRefs, followReference);
+    insertAction(&actionShowInSubmenu, find);
+}
+
+QMenu *DecompilerContextMenu::viewOptionsMenu() const
+{
+    return viewMenu;
+}
 
 void DecompilerContextMenu::setToken(std::optional<Token> token)
 {
@@ -191,11 +209,10 @@ bool DecompilerContextMenu::getIsTogglingBreakpoints()
 
 void DecompilerContextMenu::aboutToHideSlot()
 {
+    actionCopyReferenceAddress.setVisible(true);
     actionAddComment.setVisible(true);
     actionRenameThingHere.setVisible(true);
     actionRenameThingHere.setEnabled(true);
-    // actionEditAnnotation.setVisible(true);
-    // actionEditAnnotation.setEnabled(true);
     actionDeleteName.setVisible(false);
     actionEditFunctionVariables.setVisible(true);
     actionEditFunctionVariables.setEnabled(true);
@@ -216,7 +233,6 @@ void DecompilerContextMenu::aboutToShowSlot()
     actionAddComment.setVisible(true);
     actionAddComment.setEnabled(firstOffsetInLine != RVA_INVALID);
     if (this->firstOffsetInLine != RVA_MAX) {
-        actionShowInSubmenu.setVisible(true);
         QString comment = Core()->getCommentAt(firstOffsetInLine);
         if (comment.isEmpty()) {
             actionDeleteComment.setVisible(false);
@@ -226,7 +242,6 @@ void DecompilerContextMenu::aboutToShowSlot()
             actionAddComment.setText(tr("Edit Comment"));
         }
     } else {
-        actionShowInSubmenu.setVisible(false);
         actionAddComment.setText(tr("Add Comment"));
         actionDeleteComment.setVisible(false);
     }
@@ -234,16 +249,19 @@ void DecompilerContextMenu::aboutToShowSlot()
     setupBreakpointsInLineMenu();
 
     // Only show debug options if we are currently debugging
-    debugMenu->menuAction()->setVisible(Core()->currentlyDebugging);
+    actionContinueUntil.setVisible(Core()->currentlyDebugging);
+    actionSetPC.setVisible(Core()->currentlyDebugging);
 
     bool hasBreakpoint = !this->availableBreakpoints.isEmpty();
     int numberOfBreakpoints = this->availableBreakpoints.size();
+    actionToggleBreakpoint.setEnabled(firstOffsetInLine != RVA_INVALID);
+    actionAdvancedBreakpoint.setEnabled(firstOffsetInLine != RVA_INVALID);
     if (numberOfBreakpoints == 0) {
-        actionToggleBreakpoint.setText(tr("Add breakpoint"));
+        actionToggleBreakpoint.setText(tr("Add Breakpoint"));
     } else if (numberOfBreakpoints == 1) {
-        actionToggleBreakpoint.setText(tr("Remove breakpoint"));
+        actionToggleBreakpoint.setText(tr("Remove Breakpoint"));
     } else {
-        actionToggleBreakpoint.setText(tr("Remove all breakpoints in line"));
+        actionToggleBreakpoint.setText(tr("Remove Line Breakpoints"));
     }
     if (numberOfBreakpoints > 1) {
         actionAdvancedBreakpoint.setMenu(breakpointsInLineMenu);
@@ -251,88 +269,70 @@ void DecompilerContextMenu::aboutToShowSlot()
         actionAdvancedBreakpoint.setMenu(nullptr);
     }
     actionAdvancedBreakpoint.setText(
-        hasBreakpoint ? tr("Edit breakpoint") : tr("Advanced breakpoint"));
+        hasBreakpoint ? tr("Edit Breakpoint") : tr("Advanced Breakpoint"));
 
     QString progCounterName = Core()->getRegisterName("PC").toUpper();
     actionSetPC.setText(tr("Set %1 here").arg(progCounterName));
 
-    const bool canRename = token && token->type != R_CODEMETA_TYPE_CONSTANT_VARIABLE;
+    const bool reference = isReference();
+    const bool variable = isFunctionVariable();
+    const bool canRename = variable
+                           || (reference && token->type != R_CODEMETA_TYPE_CONSTANT_VARIABLE);
+    const bool variablePresent = !variable || variablePresentInR2();
     actionRenameThingHere.setVisible(canRename);
-    actionRenameThingHere.setEnabled(canRename);
+    actionRenameThingHere.setEnabled(canRename && variablePresent);
     actionDeleteName.setVisible(false);
-    copySeparator->setVisible(isReference());
-    if (canRename) {
+    if (variable) {
+        actionRenameThingHere.setText(tr("Rename Variable..."));
+    } else if (canRename) {
         if (token->type == R_CODEMETA_TYPE_FUNCTION_NAME) {
-            actionRenameThingHere.setText(tr("Rename function %1").arg(token->name));
+            actionRenameThingHere.setText(tr("Rename Function..."));
         } else if (token->type == R_CODEMETA_TYPE_GLOBAL_VARIABLE) {
-            const QString name = flagNameForToken();
-            if (name.isEmpty()) {
-                actionRenameThingHere.setText(tr("Add name to %1").arg(token->name));
-            } else {
-                actionRenameThingHere.setText(tr("Rename %1").arg(name));
-                actionDeleteName.setText(tr("Remove %1").arg(name));
-                actionDeleteName.setVisible(true);
-            }
+            const bool named = !flagNameForToken().isEmpty();
+            actionRenameThingHere.setText(named ? tr("Rename Label...") : tr("Name Address..."));
+            actionDeleteName.setVisible(named);
         }
     }
     actionCopyInstructionAddress.setVisible(offset != RVA_INVALID);
-    actionCopyInstructionAddress.setText(tr("Copy address (%1)").arg(RAddressString(offset)));
-    actionXRefs.setVisible(isReference());
-    if (isReference()) {
-        actionCopyReferenceAddress.setVisible(true);
-        RVA referenceAddr = token->address;
-        const QString flagName = flagNameForToken();
-        if (token->type == R_CODEMETA_TYPE_FUNCTION_NAME) {
-            actionCopyReferenceAddress.setText(
-                tr("Copy address of %1 (%2)").arg(token->name, RAddressString(referenceAddr)));
-        } else if (!flagName.isEmpty()) {
-            actionCopyReferenceAddress.setText(
-                tr("Copy address of %1 (%2)").arg(flagName, RAddressString(referenceAddr)));
-        } else {
-            actionCopyReferenceAddress.setText(
-                tr("Copy address (%1)").arg(RAddressString(referenceAddr)));
-        }
-    } else {
-        actionCopyReferenceAddress.setVisible(false);
-    }
-    if (actionShowInSubmenu.menu() != nullptr) {
-        actionShowInSubmenu.menu()->deleteLater();
-    }
-    actionShowInSubmenu.setMenu(mainWindow ? mainWindow->createShowInMenu(this, offset) : nullptr);
-    updateTargetMenuActions();
+    actionCopyDeepLink.setVisible(offset != RVA_INVALID);
+    actionCopyReferenceAddress.setVisible(reference);
+    copyMenu->menuAction()->setVisible(offset != RVA_INVALID || reference);
+    actionXRefs.setVisible(reference);
+    updateShowInMenus();
 
-    actionEditFunctionVariables.setVisible(isFunctionVariable());
-    if (isFunctionVariable()) {
-        actionEditFunctionVariables.setText(tr("Edit variable %1").arg(token->name));
-        actionRenameThingHere.setText(tr("Rename variable %1").arg(token->name));
-        const bool present = variablePresentInR2();
-        actionEditFunctionVariables.setEnabled(present);
-        actionRenameThingHere.setEnabled(present);
-        setToolTipsVisible(!present);
-    }
+    actionEditFunctionVariables.setVisible(variable);
+    actionEditFunctionVariables.setEnabled(variablePresent);
+    actionEditAnnotation.setVisible(decompiledFunctionAddress != RVA_INVALID);
+    editingMenu->menuAction()->setVisible(
+        variable || actionEditAnnotation.isVisible() || actionDeleteComment.isVisible()
+        || actionDeleteName.isVisible());
+    setToolTipsVisible(!variablePresent);
+    editingMenu->setToolTipsVisible(!variablePresent);
 }
 
 // Set up actions
 
-void DecompilerContextMenu::setActionCopy() // Set all three copy actions
+void DecompilerContextMenu::setActionCopy()
 {
     connect(&actionCopy, &QAction::triggered, this, &DecompilerContextMenu::actionCopyTriggered);
     addAction(&actionCopy);
     ShortcutMgr()->bindAction("decompiler.copy", &actionCopy);
 
+    copyMenu = addMenu(tr("Copy Address or Link"));
+    actionCopyReferenceAddress.setObjectName(QStringLiteral("actionCopyReferenceAddress"));
     connect(
         &actionCopyInstructionAddress,
         &QAction::triggered,
         this,
         &DecompilerContextMenu::actionCopyInstructionAddressTriggered);
-    addAction(&actionCopyInstructionAddress);
+    copyMenu->addAction(&actionCopyInstructionAddress);
 
     connect(
         &actionCopyReferenceAddress,
         &QAction::triggered,
         this,
         &DecompilerContextMenu::actionCopyReferenceAddressTriggered);
-    addAction(&actionCopyReferenceAddress);
+    copyMenu->addAction(&actionCopyReferenceAddress);
     ShortcutMgr()->bindAction("decompiler.copyAddress", &actionCopyReferenceAddress);
 
     connect(
@@ -340,12 +340,7 @@ void DecompilerContextMenu::setActionCopy() // Set all three copy actions
         &QAction::triggered,
         this,
         &DecompilerContextMenu::actionCopyDeepLinkTriggered);
-    addAction(&actionCopyDeepLink);
-}
-
-void DecompilerContextMenu::setActionShowInSubmenu()
-{
-    addAction(&actionShowInSubmenu);
+    copyMenu->addAction(&actionCopyDeepLink);
 }
 
 void DecompilerContextMenu::setActionAddComment()
@@ -369,7 +364,7 @@ void DecompilerContextMenu::setActionDeleteComment()
         &QAction::triggered,
         this,
         &DecompilerContextMenu::actionDeleteCommentTriggered);
-    addAction(&actionDeleteComment);
+    editingMenu->addAction(&actionDeleteComment);
 }
 
 void DecompilerContextMenu::setActionXRefs()
@@ -390,7 +385,7 @@ void DecompilerContextMenu::setActionShowAddress()
             decompilerWidget->setAddressColumnVisible(checked);
         }
     });
-    addAction(&actionShowAddress);
+    viewMenu->addAction(&actionShowAddress);
 }
 
 void DecompilerContextMenu::setActionShowDisassembly()
@@ -404,7 +399,7 @@ void DecompilerContextMenu::setActionShowDisassembly()
             decompilerWidget->setDisassemblyColumnVisible(checked);
         }
     });
-    addAction(&actionShowDisassembly);
+    viewMenu->addAction(&actionShowDisassembly);
 }
 
 void DecompilerContextMenu::setActionRenameThingHere()
@@ -429,7 +424,7 @@ void DecompilerContextMenu::setActionDeleteName()
         &QAction::triggered,
         this,
         &DecompilerContextMenu::actionDeleteNameTriggered);
-    addAction(&actionDeleteName);
+    editingMenu->addAction(&actionDeleteName);
     actionDeleteName.setVisible(false);
 }
 
@@ -440,7 +435,7 @@ void DecompilerContextMenu::setActionEditFunctionVariables()
         &QAction::triggered,
         this,
         &DecompilerContextMenu::actionEditFunctionVariablesTriggered);
-    addAction(&actionEditFunctionVariables);
+    editingMenu->addAction(&actionEditFunctionVariables);
     ShortcutMgr()->bindAction("decompiler.editVariables", &actionEditFunctionVariables);
     actionEditFunctionVariables.setToolTip(
         tr("Can't edit this variable.<br>"
@@ -690,19 +685,15 @@ void DecompilerContextMenu::actionSetPCTriggered()
 
 // Set up menus
 
-void DecompilerContextMenu::addBreakpointMenu()
-{
-    breakpointMenu = addMenu(tr("Breakpoint"));
-
-    setActionToggleBreakpoint();
-    breakpointMenu->addAction(&actionToggleBreakpoint);
-    setActionAdvancedBreakpoint();
-    breakpointMenu->addAction(&actionAdvancedBreakpoint);
-}
-
 void DecompilerContextMenu::addDebugMenu()
 {
     debugMenu = addMenu(tr("Debug"));
+
+    setActionToggleBreakpoint();
+    debugMenu->addAction(&actionToggleBreakpoint);
+    setActionAdvancedBreakpoint();
+    debugMenu->addAction(&actionAdvancedBreakpoint);
+    debugMenu->addSeparator();
 
     setActionContinueUntil();
     debugMenu->addAction(&actionContinueUntil);
@@ -710,42 +701,28 @@ void DecompilerContextMenu::addDebugMenu()
     debugMenu->addAction(&actionSetPC);
 }
 
-void DecompilerContextMenu::updateTargetMenuActions()
+void DecompilerContextMenu::updateShowInMenus()
 {
-    for (auto action : showTargetMenuActions) {
-        removeAction(action);
-        auto menu = action->menu();
-        if (menu) {
-            menu->deleteLater();
-        }
-        action->deleteLater();
+    const bool showLine = mainWindow && offset != RVA_INVALID;
+    if (auto *menu = actionShowInSubmenu.menu()) {
+        menu->deleteLater();
     }
-    showTargetMenuActions.clear();
-    if (mainWindow && isReference()) {
-        QString name;
-        QMenu *menu = NULL;
-        if (token->type == R_CODEMETA_TYPE_GLOBAL_VARIABLE
-            || token->type == R_CODEMETA_TYPE_CONSTANT_VARIABLE) {
-            menu = mainWindow
-                       ->createShowInMenu(this, token->address, MainWindow::AddressTypeHint::Data);
-            const QString flagName = flagNameForToken();
-            if (!flagName.isEmpty()) {
-                name = tr("Show %1 in").arg(flagName);
-            } else {
-                name = tr("Show %1 in").arg(RAddressString(token->address));
-            }
-        } else if (token->type == R_CODEMETA_TYPE_FUNCTION_NAME) {
-            menu = mainWindow->createShowInMenu(
-                this, token->address, MainWindow::AddressTypeHint::Function);
-            name = tr("%1 (%2)").arg(token->name, RAddressString(token->address));
-        }
-        auto action = new QAction(name, this);
-        action->setIcon(actionShowInSubmenu.icon());
-        action->setIconVisibleInMenu(true);
-        showTargetMenuActions.append(action);
-        action->setMenu(menu);
-        insertActions(copySeparator, showTargetMenuActions);
+    actionShowInSubmenu.setMenu(showLine ? mainWindow->createShowInMenu(this, offset) : nullptr);
+    actionShowInSubmenu.setVisible(showLine);
+
+    if (auto *menu = actionShowReferenceInSubmenu.menu()) {
+        menu->deleteLater();
     }
+    const bool showReference = mainWindow && isReference();
+    QMenu *referenceMenu = nullptr;
+    if (showReference) {
+        const auto type = token->type == R_CODEMETA_TYPE_FUNCTION_NAME
+                              ? MainWindow::AddressTypeHint::Function
+                              : MainWindow::AddressTypeHint::Data;
+        referenceMenu = mainWindow->createShowInMenu(this, token->address, type);
+    }
+    actionShowReferenceInSubmenu.setMenu(referenceMenu);
+    actionShowReferenceInSubmenu.setVisible(showReference);
 }
 
 RVA DecompilerContextMenu::functionDetailsAddress() const
