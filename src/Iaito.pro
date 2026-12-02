@@ -211,6 +211,7 @@ SOURCES += \
     core/MainWindow.cpp \
     core/DockManager.cpp \
     core/QtDockBackend.cpp \
+    common/CommandProcess.cpp \
     common/Helpers.cpp \
     common/FileDialog.cpp \
     common/FilePaths.cpp \
@@ -428,6 +429,7 @@ HEADERS  += \
     common/PreviewTooltip.h \
     common/RichTextPainter.h \
     common/CachedFontMetrics.h \
+    common/CommandProcess.h \
     common/Helpers.h \
     common/FileDialog.h \
     common/FilePaths.h \

@@ -7,11 +7,13 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
+#include <QMap>
 #include <QQueue>
 #include <QSet>
 #include <QString>
 
 class MainWindow;
+class CommandProcess;
 class QAction;
 class QCompleter;
 class QLabel;
@@ -63,6 +65,8 @@ private:
 
     struct TaskView
     {
+        ~TaskView();
+
         int taskId = 0;
         int continuationTaskId = 0;
         bool continuationUsesTools = false;
@@ -77,9 +81,13 @@ private:
         QString state;
         QString draft;
         RVA draftAddress = RVA_INVALID;
-        QString currentPrompt;
+        quint64 nextMessageId = 1;
+        quint64 titleMessageId = 0;
+        quint64 contextRevision = 0;
+        quint64 submittedContextRevision = 0;
+        quint64 continuationRevision = 0;
         QString assistantOutput;
-        QJsonArray history;
+        QMap<quint64, QJsonObject> history;
         QString lastOutput;
         QString lastError;
         QString lastPendingToolCall;
@@ -91,6 +99,7 @@ private:
         QString binaryInfo;
         QString functionCount;
         QString actionError;
+        CommandProcess *shellProcess = nullptr;
         QWidget *page = nullptr;
         QStackedWidget *tabSlot = nullptr;
         QLabel *tabIcon = nullptr;
@@ -118,8 +127,12 @@ private:
     void closeTaskTab(TaskView *view);
     void resetTurn(TaskView *view);
     void submitPrompt(TaskView *view, const Prompt &prompt);
+    void submitCommand(TaskView *view, const QString &input);
+    void finishCommand(TaskView *view, const QString &name, const QString &output);
     void scheduleQueuedPrompt(TaskView *view);
-    void recordTurn(TaskView *view, const QString &reply);
+    void recordContinuation(TaskView *view);
+    quint64 appendUserMessage(TaskView *view, const QString &text);
+    void deleteMessage(TaskView *view, quint64 id);
     void attachTaskId(TaskView *view, int taskId);
     void updateTaskFromJson(const QJsonObject &task);
     void updateTaskStatus(TaskView *view, int age = -1, int steps = -1);

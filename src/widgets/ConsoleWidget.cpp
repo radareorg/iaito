@@ -1,4 +1,5 @@
 #include "ConsoleWidget.h"
+#include "common/CommandProcess.h"
 #include "common/FilePaths.h"
 #include "common/Helpers.h"
 #include "common/ShortcutManager.h"
@@ -32,7 +33,6 @@
 #define PIPE_SIZE 65536 // Match Linux size
 #define PIPE_NAME "\\\\.\\pipe\\iaitooutput-%1"
 #else
-#include <signal.h>
 #include <unistd.h>
 #define PIPE_READ (0)
 #define PIPE_WRITE (1)
@@ -45,124 +45,6 @@
 static const int invalidHistoryPos = -1;
 
 static const char *consoleWrapSettingsKey = "console.wrap";
-
-#if QT_CONFIG(process) && !defined(Q_OS_IOS) && !defined(Q_OS_ANDROID)
-static constexpr bool shellCommandsSupported = true;
-#else
-static constexpr bool shellCommandsSupported = false;
-#endif
-
-#if QT_CONFIG(process)
-static constexpr int shellTimeoutSeconds = 30;
-static constexpr int shellOutputLimitKiB = 256;
-static constexpr int shellOutputLineLimit = 4096;
-
-class ConsoleProcess : public QProcess
-{
-public:
-    enum class Kind { PackageManager, Shell };
-
-    ConsoleProcess(QObject *parent, Kind kind)
-        : QProcess(parent)
-        , isShell(kind == Kind::Shell)
-    {
-        setProcessChannelMode(QProcess::MergedChannels);
-        setStandardInputFile(QProcess::nullDevice());
-        if (!isShell) {
-            return;
-        }
-#ifdef Q_OS_WIN
-        setCreateProcessArgumentsModifier([this](QProcess::CreateProcessArguments *args) {
-            args->flags |= CREATE_NO_WINDOW | CREATE_SUSPENDED;
-            processInformation = args->processInformation;
-        });
-        connect(this, &QProcess::started, this, [this]() {
-            // Assign the interpreter before it can launch any child processes.
-            job = CreateJobObjectW(nullptr, nullptr);
-            JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {};
-            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            if (!job
-                || !SetInformationJobObject(
-                    job, JobObjectExtendedLimitInformation, &limits, sizeof(limits))
-                || !AssignProcessToJobObject(job, processInformation->hProcess)
-                || ResumeThread(processInformation->hThread) == DWORD(-1)) {
-                stopShell(ConsoleWidget::tr("Could not start the shell in an isolated job."));
-            }
-        });
-#elif QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
-        setUnixProcessParameters(QProcess::UnixProcessFlag::CreateNewSession);
-#elif QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-        setChildProcessModifier(&startSession);
-#endif
-    }
-
-    ~ConsoleProcess() override
-    {
-        if (isShell) {
-            killShell();
-        }
-#ifdef Q_OS_WIN
-        if (job) {
-            CloseHandle(job);
-        }
-#endif
-    }
-
-    void stopShell(const QString &message)
-    {
-        if (state() != QProcess::NotRunning && stopMessage.isEmpty()) {
-            stopMessage = message;
-            killShell();
-        }
-    }
-
-    const bool isShell;
-    QByteArray pendingOutput;
-    int remainingOutputBytes = shellOutputLimitKiB * 1024;
-    QString stopMessage;
-
-private:
-    void killShell()
-    {
-        if (state() == QProcess::NotRunning) {
-            return;
-        }
-#ifdef Q_OS_WIN
-        if (job) {
-            TerminateJobObject(job, 1);
-        }
-#else
-        // The session has its own process group, including foreground pipelines.
-        const auto pid = static_cast<pid_t>(processId());
-        if (pid > 0 && ::kill(-pid, SIGKILL) == 0) {
-            return;
-        }
-#endif
-        kill();
-    }
-
-#ifdef Q_OS_WIN
-    HANDLE job = nullptr;
-    PROCESS_INFORMATION *processInformation = nullptr;
-#elif QT_VERSION < QT_VERSION_CHECK(6, 7, 0)
-    static void startSession()
-    {
-        if (::setsid() == -1) {
-            ::_exit(126);
-        }
-    }
-
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
-    void setupChildProcess() override
-    {
-        if (isShell) {
-            startSession();
-        }
-    }
-#endif
-#endif
-};
-#endif
 
 static const char *refreshAllCommandPrefixes[] = {
     "/",
@@ -552,13 +434,15 @@ void ConsoleWidget::runPackageManager(const QString &arguments)
     }
     r_str_argv_free(argv);
 
-    auto *process = new ConsoleProcess(this, ConsoleProcess::Kind::PackageManager);
+    auto *process = new CommandProcess(this, CommandProcess::Kind::PackageManager);
     auto environment = QProcessEnvironment::systemEnvironment();
     environment.insert(
         QStringLiteral("PATH"),
         QFileInfo(executable).absolutePath() + QDir::listSeparator() + environment.value("PATH"));
     process->setProcessEnvironment(environment);
-    runConsoleProcess(process, executable, args);
+    process->setProgram(executable);
+    process->setArguments(args);
+    runConsoleProcess(process);
 #else
     Q_UNUSED(arguments);
     addOutput(tr("This iaito build cannot run r2pm."));
@@ -568,30 +452,20 @@ void ConsoleWidget::runPackageManager(const QString &arguments)
 void ConsoleWidget::runShellCommand(const QString &input)
 {
 #if QT_CONFIG(process)
-#ifdef Q_OS_WIN
-    wchar_t systemDir[MAX_PATH];
-    const auto length = GetSystemDirectoryW(systemDir, MAX_PATH);
-    if (length == 0 || length >= MAX_PATH) {
+    auto *process = new CommandProcess(this, CommandProcess::Kind::Shell);
+    if (!process->setShellCommand(input)) {
+        delete process;
         addOutput(tr("Could not locate cmd.exe."));
         return;
     }
-#endif
-    auto *process = new ConsoleProcess(this, ConsoleProcess::Kind::Shell);
-#ifdef Q_OS_WIN
-    process->setNativeArguments(QStringLiteral("/D /S /C \"%1\"").arg(input));
-    const QString program = QString::fromWCharArray(systemDir, length) + QStringLiteral("/cmd.exe");
-    runConsoleProcess(process, program, {});
-#else
-    runConsoleProcess(process, QStringLiteral("/bin/sh"), {QStringLiteral("-c"), input});
-#endif
+    runConsoleProcess(process);
 #else
     Q_UNUSED(input);
 #endif
 }
 
 #if QT_CONFIG(process)
-void ConsoleWidget::runConsoleProcess(
-    ConsoleProcess *process, const QString &program, const QStringList &args)
+void ConsoleWidget::runConsoleProcess(CommandProcess *process)
 {
     consoleProcess = process;
     const QIcon executeIcon = ui->execButton->icon();
@@ -600,23 +474,14 @@ void ConsoleWidget::runConsoleProcess(
         languageButton->setEnabled(false);
         ui->execButton->setIcon(style()->standardIcon(QStyle::SP_MediaStop));
         ui->execButton->setToolTip(tr("Stop shell command"));
-        QTimer::singleShot(shellTimeoutSeconds * 1000, Qt::PreciseTimer, process, [process]() {
-            process->stopShell(
-                tr("Shell command timed out after %1 seconds.").arg(shellTimeoutSeconds));
-        });
     } else {
         ui->r2InputLineEdit->setEnabled(false);
     }
 
     const auto printOutput = [this, process](bool final) {
-        auto output = process->readAllStandardOutput();
-        const bool truncated = process->isShell && output.size() > process->remainingOutputBytes;
-        if (truncated) {
-            output.truncate(process->remainingOutputBytes);
-        }
-        if (process->isShell) {
-            process->remainingOutputBytes -= output.size();
-        }
+        constexpr int shellOutputLineLimit = 4096;
+        bool truncated;
+        const auto output = process->readOutput(truncated);
 
         const auto length = final || truncated ? output.size() : output.lastIndexOf('\n') + 1;
         process->pendingOutput += output.left(length);
@@ -647,8 +512,8 @@ void ConsoleWidget::runConsoleProcess(
         }
         process->pendingOutput += output.mid(length);
         if (truncated) {
-            process->closeReadChannel(QProcess::StandardOutput);
-            addOutput(tr("Shell output truncated after %1 KiB.").arg(shellOutputLimitKiB));
+            addOutput(
+                tr("Shell output truncated after %1 KiB.").arg(CommandProcess::ShellOutputLimitKiB));
         }
     };
     const auto finish = [this, process, executeIcon, executeToolTip]() {
@@ -691,7 +556,7 @@ void ConsoleWidget::runConsoleProcess(
                 finish();
             }
         });
-    process->start(program, args);
+    process->start();
 }
 #endif
 

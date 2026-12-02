@@ -12,7 +12,7 @@
 
 #include <memory>
 
-class ConsoleProcess;
+class CommandProcess;
 class QCompleter;
 class QToolButton;
 class QShortcut;
@@ -81,7 +81,7 @@ private:
     void executeCommand(const QString &input);
     void runPackageManager(const QString &arguments);
     void runShellCommand(const QString &input);
-    void runConsoleProcess(ConsoleProcess *process, const QString &program, const QStringList &args);
+    void runConsoleProcess(CommandProcess *process);
     enum class Language { R2, JavaScript, Sql, Shell };
     void setLanguage(Language language);
     void sendToStdin(const QString &input);
@@ -94,7 +94,7 @@ private:
     void redirectOutput();
 
     QSharedPointer<CommandTask> commandTask;
-    ConsoleProcess *consoleProcess = nullptr;
+    CommandProcess *consoleProcess = nullptr;
 
     std::unique_ptr<Ui::ConsoleWidget> ui;
     QAction *actionWrapLines;
