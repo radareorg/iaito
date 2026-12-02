@@ -221,14 +221,22 @@ private slots:
         QCOMPARE(QApplication::focusWidget(), target->widget());
     }
 
+    void closingExpandedPanelRestoresOthers_data()
+    {
+        QTest::addColumn<bool>("transient");
+        QTest::newRow("persistent") << false;
+        QTest::newRow("transient") << true;
+    }
+
     void closingExpandedPanelRestoresOthers()
     {
+        QFETCH(bool, transient);
         MainWindow main;
         hideBuiltinPanels(main);
         auto *target = addPanel(main, "target");
         auto *side = addPanel(main, "side");
         main.splitDockWidget(target, side, Qt::Horizontal);
-        target->setTransient(true);
+        target->setTransient(transient);
         main.show();
         QVERIFY(QTest::qWaitForWindowExposed(&main));
         target->widget()->setFocus();
@@ -239,7 +247,11 @@ private slots:
         target->close();
         QTRY_VERIFY(!side->isHidden());
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-        QVERIFY(!guardedTarget);
+        if (transient) {
+            QVERIFY(!guardedTarget);
+        } else {
+            QVERIFY(guardedTarget && guardedTarget->isHidden());
+        }
     }
 
     void openingAnotherPanelRestoresLayout()
@@ -248,18 +260,29 @@ private slots:
         hideBuiltinPanels(main);
         auto *target = addPanel(main, "target");
         auto *side = addPanel(main, "side");
+        auto *lower = addPanel(main, "lower");
         auto *hidden = addPanel(main, "hidden");
         main.splitDockWidget(target, side, Qt::Horizontal);
-        hidden->hide();
+        main.splitDockWidget(side, lower, Qt::Vertical);
+        main.tabifyDockWidget(side, hidden);
         main.show();
         QVERIFY(QTest::qWaitForWindowExposed(&main));
-        target->widget()->setFocus();
-        QTRY_COMPARE(QApplication::focusWidget(), target->widget());
-        QTest::keyClick(target->widget(), Qt::Key_Return, panelModifier);
+        side->raise();
+        QTRY_VERIFY(hidden->visibleRegion().isEmpty());
+        hidden->hide();
+        QCoreApplication::processEvents();
+        QTest::mouseClick(target->widget(), Qt::LeftButton);
+        auto *manager = main.findChild<DockManager *>();
+        QVERIFY(manager);
+        QVERIFY(manager->toggleCurrentPanelMaximized());
         QTRY_VERIFY(side->isHidden());
-        hidden->show();
+
+        hidden->toggleViewAction()->trigger();
+        QVERIFY(side->isHidden());
         QTRY_VERIFY(!side->isHidden());
+        QVERIFY(!lower->isHidden());
         QVERIFY(!hidden->isHidden());
+        QTRY_VERIFY(!hidden->visibleRegion().isEmpty());
         QVERIFY(target->width() < main.width());
     }
 

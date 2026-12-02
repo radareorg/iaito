@@ -447,17 +447,18 @@ void DockManager::addWidget(IaitoDockWidget *widget)
     dockWidgets.push_back(widget);
     connect(widget, &QDockWidget::visibilityChanged, this, [this, widget](bool) {
         if (!dockRelayoutInProgress) {
-            const bool hidden = widget->isHidden();
-            if (!maximizedLayoutState.isEmpty()
-                && ((widget == maximizedDock && hidden)
-                    || (widget != maximizedDock && !hidden && !widget->isFloating()))) {
-                // Closing the expanded panel or opening another panel leaves
-                // maximization while preserving the requested visibility.
-                restoreMaximizedPanel();
-                widget->setVisible(!hidden);
-                if (!hidden) {
-                    widget->raise();
-                }
+            if (maximizedPanelVisibilityChanged(widget)) {
+                // Qt emits this signal while traversing the dock layout. Restoring
+                // the saved state here would invalidate the layout it is applying.
+                const QPointer<IaitoDockWidget> guardedDock(widget);
+                QMetaObject::invokeMethod(
+                    this,
+                    [this, guardedDock]() {
+                        if (guardedDock && maximizedPanelVisibilityChanged(guardedDock)) {
+                            restoreMaximizedPanel();
+                        }
+                    },
+                    Qt::QueuedConnection);
             }
             emit layoutMutated();
         }
@@ -1999,6 +2000,13 @@ bool DockManager::toggleCurrentPanelMaximized()
     return true;
 }
 
+bool DockManager::maximizedPanelVisibilityChanged(const IaitoDockWidget *dock) const
+{
+    return !maximizedLayoutState.isEmpty()
+           && (dock == maximizedDock.data() ? dock->isHidden()
+                                            : !dock->isHidden() && !dock->isFloating());
+}
+
 void DockManager::restoreMaximizedPanel()
 {
     if (maximizedLayoutState.isEmpty()) {
@@ -2008,6 +2016,14 @@ void DockManager::restoreMaximizedPanel()
     const QByteArray state = maximizedLayoutState;
     const QPointer<IaitoDockWidget> dock = maximizedDock;
     const QPointer<QWidget> focus = maximizedFocusWidget;
+    const bool closedMaximizedDock = dock && dock->isHidden();
+    QList<QPointer<IaitoDockWidget>> openedDocks;
+    for (auto *other : dockWidgets) {
+        if (other != dock && maximizedPanelVisibilityChanged(other)) {
+            openedDocks.append(other);
+        }
+    }
+
     maximizedLayoutState.clear();
     maximizedDock.clear();
     maximizedFocusWidget.clear();
@@ -2018,12 +2034,22 @@ void DockManager::restoreMaximizedPanel()
     mainWindow->setAnimated(false);
     backend->restoreState(state);
     mainWindow->setAnimated(wasAnimated);
-    if (dock && !dock->isHidden()) {
-        dock->raiseMemoryWidget();
-        if (focus) {
-            focus->setFocus(Qt::ShortcutFocusReason);
+    if (dock) {
+        if (closedMaximizedDock) {
+            dock->hide();
+        } else if (!dock->isHidden()) {
+            dock->raiseMemoryWidget();
+            if (focus) {
+                focus->setFocus(Qt::ShortcutFocusReason);
+            }
+            setActiveDock(dock);
         }
-        setActiveDock(dock);
+    }
+    for (const auto &opened : openedDocks) {
+        if (opened) {
+            opened->show();
+            opened->raise();
+        }
     }
     requestUpdateTabBars();
 }
