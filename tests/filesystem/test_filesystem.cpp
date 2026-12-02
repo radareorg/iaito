@@ -29,15 +29,24 @@ class FilesystemTest : public QObject
     Q_OBJECT
     QTemporaryDir temporary;
 
-    QString unpackRadareFixture(const QString &relative)
+    QString radareFixture(const QString &relative) const
     {
         QString fixtures = qEnvironmentVariable("IAITO_TEST_RADARE2_FS");
         if (fixtures.isEmpty()) {
             fixtures = QFINDTESTDATA("../../../radare2/test/bins/fs");
         }
+        if (fixtures.isEmpty()) {
+            return {};
+        }
+        const auto path = QDir(fixtures).filePath(relative);
+        return QFileInfo::exists(path) ? path : QString();
+    }
+
+    QString unpackRadareFixture(const QString &relative)
+    {
+        const auto input = radareFixture(relative);
         const auto gzip = QStandardPaths::findExecutable("gzip");
-        const auto input = QDir(fixtures).filePath(relative);
-        if (fixtures.isEmpty() || gzip.isEmpty() || !QFileInfo::exists(input)) {
+        if (input.isEmpty() || gzip.isEmpty()) {
             return {};
         }
         const auto output = temporary.filePath(QFileInfo(input).completeBaseName());
@@ -235,6 +244,54 @@ private slots:
         FilesystemWidget widget(nullptr);
         widget.showSourceFiles();
         QCOMPARE(widget.findChild<QLineEdit *>("filesystemPath")->text(), QString("/r2_1/cl"));
+    }
+
+    void compressedEvidence_data()
+    {
+        QTest::addColumn<QString>("extension");
+        QTest::newRow("gzip") << QStringLiteral(".GZ");
+        QTest::newRow("zip") << QStringLiteral(".ZIP");
+    }
+
+    void compressedEvidence()
+    {
+        QFETCH(QString, extension);
+        const auto fixture = radareFixture("hfsplus-forensic/hfsplus.img.gz");
+        if (fixture.isEmpty()) {
+            QSKIP("The radare2 HFS+ fixture is required.");
+        }
+        const auto path = temporary.filePath("HFS+ evidence" + extension);
+        if (extension == ".ZIP") {
+            const auto zip = QStandardPaths::findExecutable("zip");
+            const auto image = unpackRadareFixture("hfsplus-forensic/hfsplus.img.gz");
+            if (zip.isEmpty() || image.isEmpty()) {
+                QSKIP("zip and gzip are required to prepare the ZIP fixture.");
+            }
+            QProcess process;
+            process.start(zip, {"-j", path, image, fixture});
+            QVERIFY(process.waitForFinished());
+            QVERIFY2(process.exitCode() == 0, process.readAllStandardError().constData());
+        } else {
+            QVERIFY(QFile::copy(fixture, path));
+        }
+
+        QString error;
+        const auto source = Core()->openFilesystemEvidence(path, &error);
+        QVERIFY2(source, qPrintable(error));
+        QCOMPARE(source->path(), QFileInfo(path).canonicalFilePath());
+        QVERIFY(source->size() > quint64(QFileInfo(path).size()));
+        QCOMPARE(source->readImage(1024, 2).bytes, QByteArray("H+"));
+        QCOMPARE(source->volumes().size(), 1);
+        QCOMPARE(source->volumes().first().filesystem, QStringLiteral("hfsplus"));
+
+        bool readable = false;
+        const auto entries = source->listDirectory(0, {}, &readable);
+        QVERIFY(readable);
+        const auto live = std::find_if(entries.cbegin(), entries.cend(), [](const auto &entry) {
+            return entry.name == QStringLiteral("live.txt");
+        });
+        QVERIFY(live != entries.cend());
+        QCOMPARE(source->readFile(0, *live, 0, 100).bytes, QByteArray("Live HFS+ file\n"));
     }
 
     void readOnlyEvidence()

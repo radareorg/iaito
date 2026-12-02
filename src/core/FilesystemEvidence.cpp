@@ -253,13 +253,28 @@ bool FilesystemEvidence::open(QString *error)
         return fail(QT_TRANSLATE_NOOP("FilesystemEvidence", "Cannot initialize filesystem I/O."));
     }
     io->va = false;
+    const bool gzip = imagePath.endsWith(QStringLiteral(".gz"), Qt::CaseInsensitive);
+    const bool zip = imagePath.endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive);
 #ifdef Q_OS_WIN
-    const QByteArray uri = "file://" + imagePath.toUtf8();
+    const QByteArray encodedPath = imagePath.toUtf8();
 #else
-    const QByteArray uri = "file://" + QFile::encodeName(imagePath);
+    const QByteArray encodedPath = QFile::encodeName(imagePath);
 #endif
-    auto *descriptor = r_io_open(io, uri.constData(), R_PERM_R, 0);
+    RIODesc *descriptor;
+    if (zip) {
+        const QByteArray uri = "zip0://" + encodedPath;
+        const std::unique_ptr<RList, decltype(&r_list_free)>
+            members(r_io_open_many(io, uri.constData(), R_PERM_R, 0), r_list_free);
+        descriptor = members ? static_cast<RIODesc *>(r_list_first(members.get())) : nullptr;
+    } else {
+        const QByteArray uri = (gzip ? "gzip://" : "file://") + encodedPath;
+        descriptor = r_io_open(io, uri.constData(), R_PERM_R, 0);
+    }
     if (!descriptor) {
+        if (gzip || zip) {
+            return fail(
+                QT_TRANSLATE_NOOP("FilesystemEvidence", "Cannot open a disk image from the archive."));
+        }
         return fail(QT_TRANSLATE_NOOP("FilesystemEvidence", "Cannot open the image read-only."));
     }
     imageSize = r_io_desc_size(descriptor);
