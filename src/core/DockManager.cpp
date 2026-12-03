@@ -454,7 +454,8 @@ void DockManager::addWidget(IaitoDockWidget *widget)
                 QMetaObject::invokeMethod(
                     this,
                     [this, guardedDock]() {
-                        if (guardedDock && maximizedPanelVisibilityChanged(guardedDock)) {
+                        if (!pendingMaximizedFloatingChanges && guardedDock
+                            && maximizedPanelVisibilityChanged(guardedDock)) {
                             restoreMaximizedPanel();
                         }
                     },
@@ -475,8 +476,21 @@ void DockManager::addWidget(IaitoDockWidget *widget)
     connect(widget, &QDockWidget::topLevelChanged, this, [this, widget](bool floating) {
         if (!dockRelayoutInProgress) {
             if (!maximizedLayoutState.isEmpty()) {
-                restoreMaximizedPanel();
-                widget->setFloating(floating);
+                const QPointer<IaitoDockWidget> guardedDock(widget);
+                ++pendingMaximizedFloatingChanges;
+                QMetaObject::invokeMethod(
+                    this,
+                    [this, guardedDock, floating]() {
+                        --pendingMaximizedFloatingChanges;
+                        if (guardedDock && guardedDock->isFloating() == floating
+                            && !maximizedLayoutState.isEmpty()) {
+                            restoreMaximizedPanel();
+                            if (guardedDock) {
+                                guardedDock->setFloating(floating);
+                            }
+                        }
+                    },
+                    Qt::QueuedConnection);
             }
             emit layoutMutated();
         }

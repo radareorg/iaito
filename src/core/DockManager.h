@@ -90,6 +90,7 @@ signals:
     void layoutMutated();
 
 private:
+    int pendingMaximizedFloatingChanges = 0;
     bool maximizedPanelVisibilityChanged(const IaitoDockWidget *dock) const;
     void setActiveDock(IaitoDockWidget *dock);
     void requestUpdateActiveFrame();

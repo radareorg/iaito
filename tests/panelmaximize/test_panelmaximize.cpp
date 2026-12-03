@@ -254,6 +254,39 @@ private slots:
         }
     }
 
+    void floatingChangeRestoresLayout_data()
+    {
+        QTest::addColumn<bool>("redock");
+        QTest::newRow("float-maximized") << false;
+        QTest::newRow("redock-other") << true;
+    }
+
+    void floatingChangeRestoresLayout()
+    {
+        QFETCH(bool, redock);
+        MainWindow main;
+        hideBuiltinPanels(main);
+        auto *target = addPanel(main, "target");
+        auto *side = addPanel(main, "side");
+        auto *floating = addPanel(main, "floating");
+        main.splitDockWidget(target, side, Qt::Horizontal);
+        floating->setAttribute(Qt::WA_ShowWithoutActivating);
+        floating->setFloating(true);
+        main.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&main));
+        main.activateWindow();
+        target->widget()->setFocus();
+        QTRY_COMPARE(QApplication::focusWidget(), target->widget());
+        auto *manager = main.findChild<DockManager *>();
+        QVERIFY(manager && manager->toggleCurrentPanelMaximized());
+        QVERIFY(side->isHidden());
+
+        auto *changed = redock ? floating : target;
+        changed->setFloating(!redock);
+        QTRY_VERIFY(!side->isHidden());
+        QCOMPARE(changed->isFloating(), !redock);
+    }
+
     void openingAnotherPanelRestoresLayout()
     {
         MainWindow main;
