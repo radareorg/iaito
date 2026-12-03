@@ -60,7 +60,7 @@ QString Decompiler::getOption(const QString &key)
     if (prefix.isEmpty() || key.isEmpty()) {
         return QString();
     }
-    return Config()->getConfigString(prefix + QLatin1Char('.') + key);
+    return Core()->getConfig(prefix + QLatin1Char('.') + key);
 }
 
 void Decompiler::setOption(const QString &key, const QString &value)

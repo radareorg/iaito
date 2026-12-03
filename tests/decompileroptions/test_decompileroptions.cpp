@@ -1,5 +1,6 @@
 #include "common/Configuration.h"
 #include "common/R2DecaiDecompiler.h"
+#include "common/R2SleighDecompiler.h"
 #include "common/R2pdcCmdDecompiler.h"
 #include "core/MainWindow.h"
 #include "widgets/DecompilerWidget.h"
@@ -8,6 +9,8 @@
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTest>
+
+#include <memory>
 
 class DecompilerOptionTests : public QObject
 {
@@ -27,6 +30,7 @@ private slots:
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settings.path());
         Core()->initialize(false);
+        QVERIFY(!R2SleighDecompiler::isAvailable());
         Config()->loadInitial();
         Config()->setOutputRedirectionEnabled(false);
         Config()->setDecompilerAutoRefreshEnabled(false);
@@ -95,6 +99,54 @@ private slots:
         QCOMPARE(options->itemData(0).toString(), QString("model"));
         QCOMPARE(options->itemText(2), QString("decai.prompt="));
         QCOMPARE(options->itemText(3), QString("decai.headers=X-Test=a=b"));
+    }
+
+    void r2sleighDecompiler()
+    {
+        const QByteArray pluginPath = qgetenv("IAITO_TEST_R2SLEIGH_PLUGIN");
+        if (pluginPath.isEmpty()) {
+            QSKIP("Set IAITO_TEST_R2SLEIGH_PLUGIN to the r2sleigh core plugin");
+        }
+        Core()->cmd(("L " + pluginPath).constData());
+        QVERIFY(R2SleighDecompiler::isAvailable());
+
+        auto *decompiler = new R2SleighDecompiler;
+        QVERIFY(Core()->registerDecompiler(decompiler));
+        QCOMPARE(decompiler->commandAt(5), QStringLiteral("pd:sj @ 5"));
+        QCOMPARE(decompiler->getOption("mode"), QStringLiteral("plain"));
+        decompiler->setOption("mode", "offsets");
+        QCOMPARE(Core()->getConfig("r2s.mode"), QStringLiteral("offsets"));
+        QCOMPARE(decompiler->getOption("mode"), QStringLiteral("offsets"));
+
+        Config()->setSelectedDecompiler("r2sleigh");
+        MainWindow main;
+        DecompilerWidget widget(&main);
+        auto *decompilers = widget.findChild<QComboBox *>("decompilerComboBox");
+        auto *options = widget.findChild<QComboBox *>("optionsComboBox");
+        QVERIFY(decompilers);
+        QVERIFY(options);
+        QCOMPARE(decompilers->currentData().toString(), QStringLiteral("r2sleigh"));
+        QVERIFY(options->findData("mode") >= 0);
+        QVERIFY(options->findData("linear.count") >= 0);
+
+        Core()->cmd("o malloc://64; e asm.arch=x86; e asm.bits=64; s 0; ompg +x;"
+                    "wx b801000000c3; af");
+        std::unique_ptr<RCodeMeta, decltype(&r_codemeta_free)> code(
+            decompiler->decompileSync(0), &r_codemeta_free);
+        QVERIFY(code);
+        QVERIFY(QByteArray(code->code).contains("return r2sleigh_carrier_u32(1);"));
+#if R2_ABIVERSION >= 40
+        const RCodeMetaItem *annotation;
+        bool hasReturnOffset = false;
+        R_VEC_FOREACH(&code->annotations, annotation)
+        {
+            if (annotation->type == R_CODEMETA_TYPE_OFFSET && annotation->offset.offset == 5) {
+                hasReturnOffset = true;
+                break;
+            }
+        }
+        QVERIFY(hasReturnOffset);
+#endif
     }
 };
 

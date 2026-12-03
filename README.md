@@ -52,6 +52,13 @@ sudo codesign --force --deep --sign - /Applications/iaito.app
 
 <a href='https://flathub.org/apps/details/org.radare.iaito'><img width='120' alt='Download on Flathub' src='https://flathub.org/assets/badges/flathub-badge-en.png'/></a>
 
+### r2sleigh decompiler
+
+Run `make user-install` in the r2sleigh checkout for the radare2 installation
+used by iaito. Restart iaito with radare2 plugins enabled and select **r2sleigh**
+in the Decompiler dock. The dock uses the plugin's annotated output for
+syntax highlighting and address navigation.
+
 ## Source Builds
 
 ### Dependencies
