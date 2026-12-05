@@ -27,7 +27,7 @@ The following suites cover additional core and widget behavior:
 | `android` | Runtime installation, encoded document URIs, APK assets, ABI and r2 requirements |
 | `binlisting` | Symbol names, type filters, classes, and hierarchy updates |
 | `dataanalysis` | Byte distributions, sparse reads, sampling, and plot navigation |
-| `decompileroptions` | Listing, editing, and selecting decompiler options |
+| `decompileroptions` | Listing, editing, and selecting decompiler options, and cancelling a running decompilation |
 | `disassembly` | Token navigation, hit bounds, and scroll repainting |
 | `exceptioninfo` | Exception ranges, metadata, navigation, and compact bars |
 | `graphcolors` | Native graph node backgrounds, assembly color themes, and custom node colors |
