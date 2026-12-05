@@ -82,6 +82,8 @@ public:
     RCodeMeta *decompileSync(RVA addr) override;
     void decompileAt(RVA addr) override;
     bool isRunning() override { return task != nullptr; }
+    bool isCancelable() override { return task != nullptr; }
+    void cancel() override;
     QString commandAt(RVA addr) const override;
     QString codeFromOutput(const QByteArray &output) const override;
 

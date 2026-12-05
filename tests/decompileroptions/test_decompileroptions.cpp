@@ -1,4 +1,5 @@
 #include "common/Configuration.h"
+#include "common/DecompileTask.h"
 #include "common/R2DecaiDecompiler.h"
 #include "common/R2SleighDecompiler.h"
 #include "common/R2pdcCmdDecompiler.h"
@@ -7,6 +8,7 @@
 
 #include <QComboBox>
 #include <QSettings>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -147,6 +149,33 @@ private slots:
         }
         QVERIFY(hasReturnOffset);
 #endif
+    }
+
+    void cancelRunningDecompilation()
+    {
+        // Each @@s step checks the break flag of the console the task runs on.
+        Core()->cmd("o malloc://20000");
+        R2JsonDecompiler slow(
+            "slow",
+            "slow",
+            "sleep 0.001 @@s:0 19999 1;?e",
+            "slow",
+            R2JsonDecompiler::AnnotationMode::OffsetsOnly);
+        Config()->setDecompilerRunInBackground(true);
+        auto *task = new DecompileTask(&slow, 0);
+        AsyncTask::Ptr taskPtr(task);
+        QSignalSpy finished(task, &AsyncTask::finished);
+        Core()->getAsyncTaskManager()->start(taskPtr);
+        QTRY_VERIFY(slow.isRunning());
+        QVERIFY(slow.isCancelable());
+        QTest::qWait(200);
+
+        task->interrupt();
+        QVERIFY(finished.wait(2000));
+        QTRY_VERIFY(!slow.isRunning());
+        std::unique_ptr<RCodeMeta, decltype(&r_codemeta_free)> code(
+            task->takeCode(), &r_codemeta_free);
+        QVERIFY(code);
     }
 };
 

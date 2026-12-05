@@ -306,6 +306,13 @@ void R2JsonDecompiler::decompileAt(RVA addr)
     task->startTask();
 }
 
+void R2JsonDecompiler::cancel()
+{
+    if (task) {
+        task->breakTask();
+    }
+}
+
 R2DecDecompiler::R2DecDecompiler(QObject *parent)
     : Decompiler("r2dec", "r2dec", parent)
 {
