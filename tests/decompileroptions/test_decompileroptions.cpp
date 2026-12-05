@@ -7,6 +7,8 @@
 #include "widgets/DecompilerWidget.h"
 
 #include <QComboBox>
+#include <QElapsedTimer>
+#include <QFileInfo>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -176,6 +178,54 @@ private slots:
         std::unique_ptr<RCodeMeta, decltype(&r_codemeta_free)> code(
             task->takeCode(), &r_codemeta_free);
         QVERIFY(code);
+    }
+
+    void cancelR2sleighDecompilation()
+    {
+        const QByteArray pluginPath = qgetenv("IAITO_TEST_R2SLEIGH_PLUGIN");
+        const QString binary = qEnvironmentVariable("IAITO_TEST_R2SLEIGH_BINARY");
+        if (pluginPath.isEmpty() || binary.isEmpty() || !QFileInfo::exists(binary)) {
+            QSKIP("Set IAITO_TEST_R2SLEIGH_PLUGIN and IAITO_TEST_R2SLEIGH_BINARY to a binary "
+                  "whose main takes seconds to decompile, such as radare2's test bins/elf/bash");
+        }
+        Core()->cmd(("L " + pluginPath).constData());
+        QVERIFY(R2SleighDecompiler::isAvailable());
+        QVERIFY(Core()->loadFile(binary, RVA_INVALID, RVA_INVALID, R_PERM_R, 1, false, true));
+        const RVA main = Core()->math("main");
+        QVERIFY(main != 0 && main != RVA_INVALID);
+
+        R2SleighDecompiler decompiler;
+        Config()->setDecompilerRunInBackground(true);
+        auto *stopping = new DecompileTask(&decompiler, main);
+        AsyncTask::Ptr stoppingPtr(stopping);
+        QSignalSpy stopped(stopping, &AsyncTask::finished);
+        Core()->getAsyncTaskManager()->start(stoppingPtr);
+        QTest::qWait(1500);
+        // Still running, or the binary is too small to show a cancel.
+        QVERIFY(stopped.isEmpty() && decompiler.isCancelable());
+        QElapsedTimer sinceInterrupt;
+        sinceInterrupt.start();
+        stopping->interrupt();
+        QVERIFY(stopped.wait(2000));
+        qInfo(
+            "pd:sj @ main finished %lld ms after the interrupt",
+            (long long) sinceInterrupt.elapsed());
+        QTRY_VERIFY(!decompiler.isRunning());
+        std::unique_ptr<RCodeMeta, decltype(&r_codemeta_free)> partial(
+            stopping->takeCode(), &r_codemeta_free);
+        QVERIFY(partial && !QByteArray(partial->code).contains("symbol `main`"));
+
+        // The break ends with the stopped task: the next request runs to the end.
+        auto *again = new DecompileTask(&decompiler, main);
+        AsyncTask::Ptr againPtr(again);
+        QSignalSpy finished(again, &AsyncTask::finished);
+        Core()->getAsyncTaskManager()->start(againPtr);
+        QVERIFY(finished.wait(300000));
+        std::unique_ptr<RCodeMeta, decltype(&r_codemeta_free)> code(
+            again->takeCode(), &r_codemeta_free);
+        QVERIFY(code);
+        const QByteArray full(code->code);
+        QVERIFY2(full.contains("symbol `main`") && full.size() > 10000, full.left(200).constData());
     }
 };
 
