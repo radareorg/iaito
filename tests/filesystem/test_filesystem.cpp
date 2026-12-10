@@ -17,6 +17,7 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QProcess>
+#include <QSaveFile>
 #include <QScopeGuard>
 #include <QStandardPaths>
 #include <QStyleOptionComboBox>
@@ -328,6 +329,104 @@ private slots:
         QCOMPARE(opened.size(), 2);
         QCOMPARE(opened.last().first().toULongLong(), address);
         QCOMPARE(Core()->getOpenedFiles().size(), fileCount + 1);
+    }
+
+    void mapSelectedEvidenceAfterReplacement_data()
+    {
+        QTest::addColumn<bool>("virtualAddresses");
+        QTest::addColumn<bool>("replacementOpen");
+        QTest::newRow("physical") << false << false;
+        QTest::newRow("physical-existing-descriptor") << false << true;
+        QTest::newRow("virtual") << true << false;
+        QTest::newRow("virtual-existing-descriptor") << true << true;
+    }
+
+    void mapSelectedEvidenceAfterReplacement()
+    {
+        QFETCH(bool, virtualAddresses);
+        QFETCH(bool, replacementOpen);
+        constexpr RVA offset = 123;
+        const QByteArray original(4096, 'A');
+        const QByteArray replacement(original.size(), 'B');
+        const auto path = temporary.filePath(
+            QStringLiteral("replacement-%1-%2.img").arg(virtualAddresses).arg(replacementOpen));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(original), qint64(original.size()));
+        file.close();
+
+        QString error;
+        auto source = Core()->openFilesystemEvidence(path, &error);
+        QVERIFY2(source, qPrintable(error));
+
+        QSaveFile updated(path);
+        QVERIFY(updated.open(QIODevice::WriteOnly));
+        QCOMPARE(updated.write(replacement), qint64(replacement.size()));
+        const bool replaced = updated.commit();
+#ifdef Q_OS_WIN
+        if (!replaced) {
+            QSKIP("The filesystem does not allow replacing the open evidence file.");
+        }
+#endif
+        QVERIFY2(replaced, qPrintable(updated.errorString()));
+        const QByteArray expected = original.mid(offset, 16);
+        QCOMPARE(source->readImage(offset, expected.size()).bytes, expected);
+
+        auto core = Core()->core();
+        auto *io = core->io;
+        const int previousFd = r_io_fd_get_current(io);
+        const bool previousVa = io->va;
+        int replacementFd = -1;
+        int mappedFd = -1;
+        const auto restore = qScopeGuard([&]() {
+            if (mappedFd >= 0 && mappedFd != replacementFd) {
+                r_io_fd_close(io, mappedFd);
+            }
+            if (replacementFd >= 0) {
+                r_io_fd_close(io, replacementFd);
+            }
+            r_io_use_fd(io, previousFd);
+            io->va = previousVa;
+        });
+        io->va = virtualAddresses;
+        if (replacementOpen) {
+#ifdef Q_OS_WIN
+            const auto uri = "file://" + source->path().toUtf8();
+#else
+            const auto uri = "file://" + QFile::encodeName(source->path());
+#endif
+            const auto *descriptor = r_io_open_nomap(io, uri.constData(), R_PERM_R, 0);
+            QVERIFY(descriptor);
+            replacementFd = descriptor->fd;
+            QVERIFY(r_io_use_fd(io, previousFd));
+        }
+        const auto fileCount = Core()->getOpenedFiles().size();
+        const RVA address = Core()->mapFilesystemEvidence(source, offset);
+        QVERIFY(address != RVA_INVALID);
+        if (virtualAddresses) {
+            const auto *map = r_io_map_get_at(io, address);
+            QVERIFY(map);
+            mappedFd = map->fd;
+            QCOMPARE(map->perm, R_PERM_R);
+            QCOMPARE(r_io_fd_get_current(io), previousFd);
+        } else {
+            mappedFd = r_io_fd_get_current(io);
+            QCOMPARE(address, offset);
+        }
+        QCOMPARE(Core()->ioRead(address, expected.size()), expected);
+        const auto *descriptor = r_io_desc_get(io, mappedFd);
+        QVERIFY(descriptor);
+        QCOMPARE(descriptor->perm, R_PERM_R);
+        QCOMPARE(Core()->mapFilesystemEvidence(source, offset), address);
+        QCOMPARE(Core()->getOpenedFiles().size(), fileCount + 1);
+
+        std::weak_ptr<FilesystemEvidence> retained = source;
+        source.reset();
+        QCOMPARE(Core()->ioRead(address, expected.size()), expected);
+        QVERIFY(!retained.expired());
+        QVERIFY(r_io_fd_close(io, mappedFd));
+        mappedFd = -1;
+        QVERIFY(retained.expired());
     }
 
     void readOnlyEvidence()

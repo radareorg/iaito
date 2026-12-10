@@ -478,7 +478,7 @@ void ForensicsWidget::openImageInSession(RVA offset)
         return;
     }
     const auto source = sources.at(sourceIndex);
-    const RVA address = Core()->mapFilesystemEvidence(*source, offset);
+    const RVA address = Core()->mapFilesystemEvidence(source, offset);
     if (address == RVA_INVALID) {
         ui->status->setText(tr("Could not open the image in the current radare2 session."));
         return;

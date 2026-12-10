@@ -20,6 +20,22 @@ RIODesc *openEvidenceDescriptor(RIO *io, const QByteArray &uri)
     return members ? static_cast<RIODesc *>(r_list_first(members.get())) : nullptr;
 }
 
+ut64 seekImage(ut64 &position, ut64 size, ut64 offset, int whence)
+{
+    switch (whence) {
+    case R_IO_SEEK_SET:
+        position = offset;
+        break;
+    case R_IO_SEEK_CUR:
+        position += offset;
+        break;
+    case R_IO_SEEK_END:
+        position = size + offset;
+        break;
+    }
+    return position;
+}
+
 #if R2_ABIVERSION >= 188
 FilesystemEvidence::WalkStatus walkStatus(int status)
 {
@@ -96,18 +112,41 @@ struct FilesystemEvidence::SessionImage
     static ut64 seek(RIO *, RIODesc *proxy, ut64 offset, int whence)
     {
         auto &image = *static_cast<SessionImage *>(proxy->data);
-        switch (whence) {
-        case R_IO_SEEK_SET:
-            image.offset = offset;
-            break;
-        case R_IO_SEEK_CUR:
-            image.offset += offset;
-            break;
-        case R_IO_SEEK_END:
-            image.offset = image.size + offset;
-            break;
+        return seekImage(image.offset, image.size, offset, whence);
+    }
+};
+
+struct FilesystemEvidence::MappedImage
+{
+    std::shared_ptr<const FilesystemEvidence> source;
+    ut64 offset = 0;
+
+    static int read(RIO *, RIODesc *proxy, ut8 *buffer, int count)
+    {
+        auto &image = *static_cast<MappedImage *>(proxy->data);
+        const auto size = image.source->size();
+        if (count <= 0 || image.offset >= size) {
+            return 0;
         }
-        return image.offset;
+        const int length = int(qMin<quint64>(count, size - image.offset));
+        const int result = image.source->readImageAt(image.offset, buffer, length);
+        if (result > 0) {
+            image.offset += result;
+        }
+        return result;
+    }
+
+    static ut64 seek(RIO *, RIODesc *proxy, ut64 offset, int whence)
+    {
+        auto &image = *static_cast<MappedImage *>(proxy->data);
+        return seekImage(image.offset, image.source->size(), offset, whence);
+    }
+
+    static bool close(RIODesc *proxy)
+    {
+        delete static_cast<MappedImage *>(proxy->data);
+        proxy->data = nullptr;
+        return true;
     }
 };
 
@@ -118,45 +157,57 @@ std::shared_ptr<FilesystemEvidence> IaitoCore::openFilesystemEvidence(
     return evidence->open(error) ? evidence : nullptr;
 }
 
-RVA IaitoCore::mapFilesystemEvidence(const FilesystemEvidence &source, RVA offset)
+RVA IaitoCore::mapFilesystemEvidence(const std::shared_ptr<FilesystemEvidence> &source, RVA offset)
 {
     RCoreLocked core = this->core();
-    if (!core || currentlyDebugging || offset >= source.size()) {
+    if (!core || currentlyDebugging || !source || offset >= source->size()) {
         return RVA_INVALID;
     }
     auto *io = core->io;
     RIODesc *descriptor = nullptr;
     bool opened = false;
-    const int previousFd = io->desc ? io->desc->fd : -1;
-    if (source.sessionImage) {
-        descriptor = r_io_desc_get(io, source.sessionImage->fd);
-        if (!source.sessionImage->matches(descriptor)) {
+    if (source->sessionImage) {
+        descriptor = r_io_desc_get(io, source->sessionImage->fd);
+        if (!source->sessionImage->matches(descriptor)) {
             return RVA_INVALID;
         }
     } else {
+        using MappedImage = FilesystemEvidence::MappedImage;
+        static char pluginName[] = "forensics";
+        static RIOPlugin evidencePlugin{
+            .meta = RPluginMeta{.name = pluginName},
+            .read = MappedImage::read,
+            .seek = MappedImage::seek,
+            .close = MappedImage::close,
+        };
         for (int fd = r_io_fd_get_lowest(io); fd >= 0; fd = r_io_fd_get_next(io, fd)) {
             auto *candidate = r_io_desc_get(io, fd);
-            if (candidate && (candidate->perm & R_PERM_RW) == R_PERM_R
-                && source.descriptorUri == candidate->uri
-                && r_io_desc_size(candidate) == source.size()) {
+            if (candidate && candidate->plugin == &evidencePlugin
+                && static_cast<MappedImage *>(candidate->data)->source == source) {
                 descriptor = candidate;
                 break;
             }
         }
         if (!descriptor) {
-            descriptor = openEvidenceDescriptor(io, source.imageUri);
-            opened = descriptor != nullptr;
-            if (opened && io->va && previousFd >= 0) {
-                r_io_use_fd(io, previousFd);
+            // Keep the selected backing alive for as long as the session descriptor is open.
+            auto image = std::make_unique<MappedImage>(MappedImage{source});
+            descriptor = r_io_desc_new(
+                io, &evidencePlugin, source->descriptorUri.constData(), R_PERM_R, 0, image.get());
+            if (!descriptor) {
+                return RVA_INVALID;
             }
+            descriptor->name = r_str_new(source->descriptorUri.constData());
+            if (!r_io_desc_add(io, descriptor)) {
+                r_io_desc_free(descriptor);
+                return RVA_INVALID;
+            }
+            image.release();
+            opened = true;
         }
     }
-    if (!descriptor) {
-        return RVA_INVALID;
-    }
     const int fd = descriptor->fd;
-    if (!io->va && r_io_desc_size(descriptor) == source.size()) {
-        return r_io_use_fd(io, fd) ? offset : RVA_INVALID;
+    if (!io->va && r_io_desc_size(descriptor) == source->size() && r_io_use_fd(io, fd)) {
+        return offset;
     }
     const std::unique_ptr<RList, decltype(&r_list_free)>
         maps(r_io_map_get_by_fd(io, fd), r_list_free);
@@ -173,19 +224,18 @@ RVA IaitoCore::mapFilesystemEvidence(const FilesystemEvidence &source, RVA offse
         }
     }
     ut64 base = 0;
-    const bool mapped = r_io_desc_size(descriptor) == source.size()
-                        && r_io_map_locate(io, &base, source.size(), 0x1000)
-                        && r_io_map_add(io, fd, R_PERM_R, 0, base, source.size());
-    if (!mapped) {
-        if (opened) {
-            r_io_fd_close(io, fd);
-            if (previousFd >= 0) {
-                r_io_use_fd(io, previousFd);
-            }
+    if (r_io_desc_size(descriptor) == source->size()
+        && r_io_map_locate(io, &base, source->size(), 0x1000)
+        && r_io_map_add(io, fd, R_PERM_R, 0, base, source->size())) {
+        if (!io->desc) {
+            r_io_use_fd(io, fd);
         }
-        return RVA_INVALID;
+        return base + offset;
     }
-    return base + offset;
+    if (opened) {
+        r_io_fd_close(io, fd);
+    }
+    return RVA_INVALID;
 }
 
 std::shared_ptr<FilesystemEvidence> IaitoCore::openSessionFilesystemEvidence(
@@ -340,7 +390,7 @@ bool FilesystemEvidence::open(QString *error)
 #else
     const QByteArray encodedPath = QFile::encodeName(imagePath);
 #endif
-    imageUri = (zip ? "zip0://" : gzip ? "gzip://" : "file://") + encodedPath;
+    const QByteArray imageUri = (zip ? "zip0://" : gzip ? "gzip://" : "file://") + encodedPath;
     auto *descriptor = openEvidenceDescriptor(io, imageUri);
     if (!descriptor) {
         if (gzip || zip) {
@@ -757,19 +807,23 @@ QByteArray FilesystemEvidence::readOpenFile(
 
 FilesystemEvidence::FilePage FilesystemEvidence::readImage(quint64 offset, int limit) const
 {
-    const std::lock_guard lock(ioMutex);
     FilePage page;
     page.opened = true;
     page.size = imageSize;
     if (limit > 0 && offset < imageSize) {
         const int length = int(qMin<quint64>(limit, imageSize - offset));
         page.bytes.resize(length);
-        const int count
-            = r_io_pread_at(io, offset, reinterpret_cast<ut8 *>(page.bytes.data()), length);
+        const int count = readImageAt(offset, reinterpret_cast<ut8 *>(page.bytes.data()), length);
         page.error = count != length;
         page.bytes.resize(qBound(0, count, length));
     }
     return page;
+}
+
+int FilesystemEvidence::readImageAt(quint64 offset, ut8 *buffer, int length) const
+{
+    const std::lock_guard lock(ioMutex);
+    return r_io_pread_at(io, offset, buffer, length);
 }
 
 QByteArray FilesystemEvidence::imageSha256(const Progress &progress) const

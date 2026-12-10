@@ -208,6 +208,7 @@ public:
 private:
     friend class IaitoCore;
     struct SessionImage;
+    struct MappedImage;
     explicit FilesystemEvidence(const QString &path);
     bool open(QString *error);
     bool openSession();
@@ -222,10 +223,10 @@ private:
     bool selectVolume(const Volume &volume) const;
     RFSFile *openEntry(int index, const Entry &entry, MappingMethod method) const;
     QByteArray readOpenFile(RFSFile *file, quint64 offset, int request, bool cached) const;
+    int readImageAt(quint64 offset, ut8 *buffer, int length) const;
     SearchResult findNames(int index, const QString &pattern, const Progress &progress) const;
 
     QString imagePath;
-    QByteArray imageUri;
     QByteArray descriptorUri;
     std::unique_ptr<SessionImage> sessionImage;
     quint64 imageSize = 0;

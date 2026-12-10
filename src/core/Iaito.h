@@ -60,7 +60,7 @@ public:
     std::shared_ptr<FilesystemEvidence> openFilesystemEvidence(const QString &path, QString *error);
     std::shared_ptr<FilesystemEvidence> openSessionFilesystemEvidence(
         const std::shared_ptr<FilesystemEvidence> &previous);
-    RVA mapFilesystemEvidence(const FilesystemEvidence &source, RVA offset);
+    RVA mapFilesystemEvidence(const std::shared_ptr<FilesystemEvidence> &source, RVA offset);
 
     void initialize(bool loadPlugins = true);
     void loadIaitoRC(int n);
