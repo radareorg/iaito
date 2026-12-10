@@ -2,6 +2,7 @@
 #include "PackageManagerDialog.h"
 
 #if QT_CONFIG(process)
+#include "common/FilePaths.h"
 #include <QApplication>
 #include <QCheckBox>
 #include <QHBoxLayout>
@@ -12,7 +13,6 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPainter>
-#include <QProcessEnvironment>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QStringList>
@@ -25,9 +25,12 @@
 
 static QString processError(QProcess &process, const QString &message)
 {
-    const QString details = QString::fromLocal8Bit(
-                                process.readAllStandardOutput() + process.readAllStandardError())
-                                .trimmed();
+    QString details = QString::fromLocal8Bit(
+                          process.readAllStandardOutput() + '\n' + process.readAllStandardError())
+                          .trimmed();
+    if (details.isEmpty() && process.error() != QProcess::UnknownError) {
+        details = process.errorString();
+    }
     return details.isEmpty() ? message : message + "\n\n" + details;
 }
 
@@ -129,23 +132,37 @@ PackageManagerDialog::~PackageManagerDialog() {}
 
 void PackageManagerDialog::refreshPackages()
 {
+    if (m_process->state() != QProcess::NotRunning) {
+        return;
+    }
     m_logTextEdit->clear();
     m_logTextEdit->setVisible(false);
+    const QString executable = Iaito::findRadareTool(QStringLiteral("r2pm"));
+    if (executable.isEmpty()) {
+        QMessageBox::warning(
+            this, tr("Error"), tr("Could not find r2pm. Install the radare2 command-line tools."));
+        return;
+    }
+    auto environment = Iaito::radareToolEnvironment(executable);
+    m_process->setProgram(executable);
+    m_process->setProcessEnvironment(environment);
     populateInstalledPackages();
     // First update packages
     QProcess updateProc;
-    updateProc.start("r2pm", QStringList() << "-U");
+    updateProc.setProcessEnvironment(environment);
+    updateProc.start(executable, {"-U"});
     if (!updateProc.waitForFinished(30000)) {
         QMessageBox::warning(
             this, tr("Error"), processError(updateProc, tr("Failed to run r2pm -U.")));
         return;
     }
+    const bool updated = updateProc.exitStatus() == QProcess::NormalExit
+                         && updateProc.exitCode() == 0;
     // Then list packages
     QProcess listProc;
-    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
     environment.remove("R2PM_PLATFORM");
     listProc.setProcessEnvironment(environment);
-    listProc.start("r2pm", QStringList() << "-Asj");
+    listProc.start(executable, {"-Asj"});
     if (!listProc.waitForFinished(30000)) {
         QMessageBox::warning(
             this, tr("Error"), processError(listProc, tr("Failed to run r2pm -Asj.")));
@@ -154,7 +171,10 @@ void PackageManagerDialog::refreshPackages()
     QByteArray out = listProc.readAllStandardOutput();
     QJsonDocument doc = QJsonDocument::fromJson(out);
     if (!doc.isArray()) {
-        QMessageBox::warning(this, tr("Error"), tr("Invalid JSON output from r2pm -Asj"));
+        const QString message
+            = updated ? processError(listProc, tr("Invalid JSON output from r2pm -Asj"))
+                      : processError(updateProc, tr("Failed to run r2pm -U."));
+        QMessageBox::warning(this, tr("Error"), message);
         return;
     }
     QJsonArray array = doc.array();
@@ -205,7 +225,8 @@ void PackageManagerDialog::populateInstalledPackages()
 {
     m_installedPackages.clear();
     QProcess proc;
-    proc.start("r2pm", QStringList() << "-l");
+    proc.setProcessEnvironment(m_process->processEnvironment());
+    proc.start(m_process->program(), {"-l"});
     if (!proc.waitForFinished(30000))
         return;
     QByteArray out = proc.readAllStandardOutput();
@@ -249,7 +270,8 @@ void PackageManagerDialog::installPackage()
     m_logTextEdit->clear();
     m_logTextEdit->setVisible(true);
     const QString flags = m_binaryPackagesCheckBox->isChecked() ? "-bi" : "-ci";
-    m_process->start("r2pm", QStringList() << flags << pkg);
+    m_process->setArguments({flags, pkg});
+    m_process->start();
 }
 
 void PackageManagerDialog::uninstallPackage()
@@ -263,7 +285,8 @@ void PackageManagerDialog::uninstallPackage()
     QString pkg = m_tableWidget->item(m_tableWidget->currentRow(), 1)->text();
     m_logTextEdit->clear();
     m_logTextEdit->setVisible(true);
-    m_process->start("r2pm", QStringList() << "-u" << pkg);
+    m_process->setArguments({"-u", pkg});
+    m_process->start();
 }
 
 void PackageManagerDialog::processReadyRead()

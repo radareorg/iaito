@@ -74,3 +74,15 @@ QString Iaito::findRadareTool(const QString &name)
     QString tool = QStandardPaths::findExecutable(name, directories);
     return tool.isEmpty() ? QStandardPaths::findExecutable(name) : tool;
 }
+
+#if QT_CONFIG(process)
+QProcessEnvironment Iaito::radareToolEnvironment(const QString &executable)
+{
+    auto environment = QProcessEnvironment::systemEnvironment();
+    const QString toolDirectory = QDir::toNativeSeparators(QFileInfo(executable).absolutePath());
+    const QString path = environment.value("PATH");
+    environment.insert(
+        "PATH", path.isEmpty() ? toolDirectory : toolDirectory + QDir::listSeparator() + path);
+    return environment;
+}
+#endif

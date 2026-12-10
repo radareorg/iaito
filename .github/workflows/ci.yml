@@ -319,6 +319,16 @@ jobs:
       env:
         ARCH: x64
       run: make.bat -Dwith_qt6=true
+    - name: Smoke test the packaged r2pm
+      shell: pwsh
+      run: |
+        $package = (Resolve-Path .\iaito).Path
+        $env:PATH = "$package;$env:SystemRoot\System32;$env:SystemRoot"
+        $env:R2PM_OFFLINE = '1'
+        & "$package\radare2.exe" -NN -H R2_USER_PLUGINS
+        if ($LASTEXITCODE -ne 0) { throw "Packaged radare2 failed with exit code $LASTEXITCODE" }
+        & "$package\r2pm.exe" -U
+        if ($LASTEXITCODE -ne 0) { throw "Packaged r2pm failed with exit code $LASTEXITCODE" }
     - name: dist
       shell: cmd
       run: 7z a iaito.zip iaito

@@ -11,7 +11,6 @@
 #include <QAction>
 #include <QCompleter>
 #include <QDir>
-#include <QFileInfo>
 #include <QMenu>
 #include <QProcess>
 #include <QScrollBar>
@@ -435,11 +434,7 @@ void ConsoleWidget::runPackageManager(const QString &arguments)
     r_str_argv_free(argv);
 
     auto *process = new CommandProcess(this, CommandProcess::Kind::PackageManager);
-    auto environment = QProcessEnvironment::systemEnvironment();
-    environment.insert(
-        QStringLiteral("PATH"),
-        QFileInfo(executable).absolutePath() + QDir::listSeparator() + environment.value("PATH"));
-    process->setProcessEnvironment(environment);
+    process->setProcessEnvironment(Iaito::radareToolEnvironment(executable));
     process->setProgram(executable);
     process->setArguments(args);
     runConsoleProcess(process);

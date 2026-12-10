@@ -20,6 +20,8 @@ XCOPY /S /I %R2DIR%\share release\share
 XCOPY /S /I %R2DIR%\lib release\lib
 DEL release\lib\*.lib
 COPY %R2DIR%\bin\*.dll release\
+COPY /Y "%R2DIR%\bin\radare2.exe" "release\radare2.exe" || EXIT /B 1
+COPY /Y "%R2DIR%\bin\r2pm.exe" "release\r2pm.exe" || EXIT /B 1
 windeployqt release\iaito.exe
 FOR %%i in (..\src\translations\*.qm) DO MOVE "%%~fi" release\translations
 
