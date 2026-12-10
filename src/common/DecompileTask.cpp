@@ -2,10 +2,139 @@
 #include "common/Configuration.h"
 #include "core/Iaito.h"
 
+#include <future>
+#include <memory>
 #include <utility>
-#include <QDebug>
 #include <QMetaObject>
-#include <QThread>
+#include <QQueue>
+
+namespace {
+using DecompileResult = std::unique_ptr<RCodeMeta, decltype(&r_codemeta_free)>;
+
+struct DecompileRequest
+{
+    DecompileTask *task;
+    RVA addr;
+    std::promise<DecompileResult> completion;
+};
+} // namespace
+
+class DecompileRequestQueue : public QObject
+{
+public:
+    explicit DecompileRequestQueue(Decompiler *decompiler)
+        : QObject(decompiler)
+        , decompiler(decompiler)
+    {}
+
+    static DecompileRequestQueue *find(Decompiler *decompiler)
+    {
+        for (auto *child : decompiler->children()) {
+            if (auto *queue = dynamic_cast<DecompileRequestQueue *>(child)) {
+                return queue;
+            }
+        }
+        return nullptr;
+    }
+
+    void enqueue(std::shared_ptr<DecompileRequest> request)
+    {
+        pending.enqueue(std::move(request));
+        scheduleNext();
+    }
+
+    void cancel(DecompileTask *task)
+    {
+        if (active && active->task == task) {
+            if (!decompiler->isCancelable()) {
+                // Preserve the interrupt fallback for backends without task cancellation.
+                task->AsyncTask::interrupt();
+                Core()->setConsBreaked();
+            }
+            decompiler->cancel();
+            return;
+        }
+        for (qsizetype i = 0; i < pending.size(); ++i) {
+            if (pending.at(i)->task == task) {
+                auto request = pending.takeAt(i);
+                request->completion.set_value(cancelledResult());
+                return;
+            }
+        }
+    }
+
+private:
+    static DecompileResult cancelledResult()
+    {
+        return {Decompiler::makeWarning(tr("Decompilation cancelled")), r_codemeta_free};
+    }
+
+    void scheduleNext()
+    {
+        if (!active && !pending.isEmpty()) {
+            QMetaObject::invokeMethod(this, &DecompileRequestQueue::startNext, Qt::QueuedConnection);
+        }
+    }
+
+    void startNext()
+    {
+        if (active || pending.isEmpty()) {
+            return;
+        }
+        active = pending.dequeue();
+        if (active->task->cancelRequested) {
+            finish(cancelledResult());
+            return;
+        }
+        if (decompiler->isRunning()) {
+            finish({Decompiler::makeWarning(tr("Decompiler is already running")), r_codemeta_free});
+            return;
+        }
+
+        const bool runSync = !Config()->getDecompilerRunInBackground()
+                             && !decompiler->prefersBackground();
+        if (runSync) {
+            finish({decompiler->decompileSync(active->addr), r_codemeta_free});
+            return;
+        }
+
+        // Take ownership at emission, even when the backend finishes on a worker thread.
+        completionConnection = connect(
+            decompiler,
+            &Decompiler::finished,
+            this,
+            [this](RCodeMeta *code) {
+                auto result = std::make_shared<DecompileResult>(code, r_codemeta_free);
+                QMetaObject::invokeMethod(this, [this, result]() {
+                    disconnect(completionConnection);
+                    completionConnection = {};
+                    if (!*result && !active->task->cancelRequested) {
+                        result->reset(
+                            Decompiler::makeWarning(tr("Failed to decompile (no result)")));
+                    }
+                    finish(std::move(*result));
+                });
+            },
+            Qt::DirectConnection);
+        decompiler->decompileAt(active->addr);
+    }
+
+    void finish(DecompileResult result)
+    {
+        auto request = std::exchange(active, nullptr);
+        if (!result && request->task->cancelRequested) {
+            result = cancelledResult();
+        }
+        request->completion.set_value(std::move(result));
+        // The backend may still be returning from decompileAt() or its finished signal.
+        scheduleNext();
+    }
+
+    Decompiler *decompiler;
+    QQueue<std::shared_ptr<DecompileRequest>> pending;
+    std::shared_ptr<DecompileRequest> active;
+    QMetaObject::Connection completionConnection;
+};
 
 DecompileTask::DecompileTask(Decompiler *decompiler, RVA addr, QObject *parent)
     : AsyncTask()
@@ -31,136 +160,48 @@ RCodeMeta *DecompileTask::takeCode()
 
 void DecompileTask::interrupt()
 {
-    loopInterrupted = true;
-    AsyncTask::interrupt();
-    if (decompiler) {
-        if (decompiler->thread() == QThread::currentThread()) {
-            decompiler->cancel();
-        } else {
-            QMetaObject::invokeMethod(
-                decompiler, [this]() { decompiler->cancel(); }, Qt::QueuedConnection);
-        }
+    cancelRequested = true;
+    if (auto *backend = decompiler.data()) {
+        QMetaObject::invokeMethod(backend, [backend, task = QPointer<DecompileTask>(this)]() {
+            if (task && task->cancelRequested) {
+                if (auto *queue = DecompileRequestQueue::find(backend)) {
+                    queue->cancel(task);
+                }
+            }
+        });
     }
-    Core()->setConsBreaked();
-    // Previously we raised SIGINT in-process here which can interrupt
-    // Qt/libc allocations and lead to crashes. Instead rely on radare2's
-    // break flag plus signaling child processes from AsyncTask::interrupt.
 }
-
-#include <QEventLoop>
-#include <QObject>
 
 void DecompileTask::runTask()
 {
-    // async
-    if (!decompiler) {
-        code = Decompiler::makeWarning(QObject::tr("No decompiler available"));
-        return;
-    }
-    // Respect user setting: when background mode is disabled (default), run synchronously.
-    const bool runSync = !Config()->getDecompilerRunInBackground()
-                         && !decompiler->prefersBackground();
-    if (runSync) {
-        // Some decompilers and core commands expect to run on the main (GUI) thread
-        // to properly collect output. Execute the synchronous decompilation on the
-        // decompiler's thread (main thread) using a blocking queued invocation so
-        // r2 internals behave correctly.
-        RCodeMeta *result = nullptr;
-        bool invoked = QMetaObject::invokeMethod(
-            decompiler,
-            [&result, this]() { result = decompiler->decompileSync(addr); },
-            Qt::BlockingQueuedConnection);
-        if (!invoked) {
-            code = Decompiler::makeWarning(QObject::tr("Failed to invoke decompiler synchronously"));
-        } else {
-            code = result;
-        }
+    auto *backend = decompiler.data();
+    if (!backend) {
+        code = Decompiler::makeWarning(tr("No decompiler available"));
+        cancelRequested = false;
         return;
     }
 
-    // Prefer using the decompiler's asynchronous API so radare2 runs the
-    // decompilation as a core task and does not hold the global core mutex in
-    // this thread. We create a local event loop and a notifier QObject that
-    // lives in this worker thread to receive the finished() signal with a
-    // queued connection.
-
-    QEventLoop loop;
-    QObject notifier;
-    // Ensure notifier lives in this thread (it is created here so it's fine).
-
-    RCodeMeta *resultCode = nullptr;
-
-    // Connect using a queued connection so the slot runs in this thread's
-    // event loop when the decompiler emits finished() from the r2 task thread.
-    connect(
-        decompiler,
-        &Decompiler::finished,
-        &notifier,
-        [&](RCodeMeta *c) {
-            resultCode = c;
-            loop.quit();
+    auto request = std::make_shared<DecompileRequest>(DecompileRequest{this, addr, {}});
+    auto result = request->completion.get_future();
+    const bool invoked = QMetaObject::invokeMethod(
+        backend,
+        [backend, request = std::move(request)]() mutable {
+            auto *queue = DecompileRequestQueue::find(backend);
+            if (!queue) {
+                queue = new DecompileRequestQueue(backend);
+            }
+            queue->enqueue(std::move(request));
         },
         Qt::QueuedConnection);
-
-    // Start asynchronous decompilation which will enqueue an r2 core task.
-    // Ensure the call runs on the decompiler's thread (main thread) so radare2
-    // internals behave correctly. Invoke the decompilation using a queued
-    // invocation on the decompiler object.
-    bool invoked = QMetaObject::invokeMethod(
-        decompiler, [this]() { decompiler->decompileAt(addr); }, Qt::QueuedConnection);
-    if (!invoked) {
-        code = Decompiler::makeWarning(QObject::tr("Failed to invoke decompiler asynchronously"));
-        return;
-    }
-
-    // Run the local event loop and wait for the finished signal to be queued
-    // and processed here. This avoids holding the IaitoCore mutex in this
-    // thread while radare2 executes the heavy work.
-    loop.exec();
-
-    if (loopInterrupted) {
-        eprintf("DecompilerTask was interrupted\n");
-        loopInterrupted = false;
-        if (!resultCode) {
-            code = Decompiler::makeWarning(QObject::tr("Decompilation cancelled"));
-            return;
+    if (invoked) {
+        try {
+            code = result.get().release();
+        } catch (const std::future_error &) {
+            // Destroying the backend drops its pending and active requests.
+            code = Decompiler::makeWarning(tr("Decompiler is no longer available"));
         }
-    }
-    // Store resulting code (or a warning if null). To avoid potential
-    // use-after-free or allocator/lifetime issues caused by R2 internals
-    // allocating objects in different threads, deep-copy the RCodeMeta we
-    // received and free the original.
-    if (resultCode) {
-        RCodeMeta *copy = r_codemeta_new("");
-        free(copy->code);
-        if (resultCode->code) {
-            copy->code = strdup(resultCode->code);
-        } else {
-            copy->code = strdup("");
-        }
-        // Copy annotations safely
-#if R2_ABIVERSION >= 40
-        RCodeMetaItem *oldItem;
-        R_VEC_FOREACH(&resultCode->annotations, oldItem)
-        {
-#else
-        void *iter;
-        r_vector_foreach(&resultCode->annotations, iter)
-        {
-            RCodeMetaItem *oldItem = reinterpret_cast<RCodeMetaItem *>(iter);
-#endif
-            RCodeMetaItem *newItem = r_codemeta_item_new();
-            r_codemeta_item_copy(newItem, oldItem);
-            r_codemeta_add_item(copy, newItem);
-        }
-        // Free original and keep our copy
-        // XXX may fail is result fails
-        r_codemeta_free(resultCode);
-        code = copy;
     } else {
-        code = Decompiler::makeWarning(QObject::tr("Failed to decompile (no result)"));
+        code = Decompiler::makeWarning(tr("Failed to start decompilation"));
     }
-
-    // Disconnect to be safe (not strictly necessary for local notifier)
-    disconnect(decompiler, &Decompiler::finished, &notifier, nullptr);
+    cancelRequested = false;
 }

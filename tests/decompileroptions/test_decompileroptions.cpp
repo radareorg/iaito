@@ -15,6 +15,45 @@
 #include <QTest>
 
 #include <memory>
+#include <thread>
+
+namespace {
+class ControlledDecompiler : public Decompiler
+{
+public:
+    ControlledDecompiler()
+        : Decompiler("controlled", "Controlled")
+    {}
+
+    void decompileAt(RVA addr) override
+    {
+        addresses.append(addr);
+        running = true;
+    }
+
+    RCodeMeta *decompileSync(RVA) override { return nullptr; }
+    bool isRunning() override { return running; }
+    bool isCancelable() override { return running; }
+
+    void cancel() override
+    {
+        ++cancelCount;
+        complete();
+    }
+
+    void complete()
+    {
+        running = false;
+        emit finished(makeWarning(QString::number(addresses.last())));
+    }
+
+    QList<RVA> addresses;
+    int cancelCount = 0;
+
+private:
+    bool running = false;
+};
+} // namespace
 
 class DecompilerOptionTests : public QObject
 {
@@ -178,6 +217,67 @@ private slots:
         std::unique_ptr<RCodeMeta, decltype(&r_codemeta_free)> code(
             task->takeCode(), &r_codemeta_free);
         QVERIFY(code);
+    }
+
+    void backgroundDecompilationOwnership_data()
+    {
+        QTest::addColumn<bool>("cancelQueued");
+        QTest::newRow("separate-results") << false;
+        QTest::newRow("cancel-waiting-request") << true;
+    }
+
+    void backgroundDecompilationOwnership()
+    {
+        QFETCH(bool, cancelQueued);
+        Config()->setDecompilerRunInBackground(true);
+        constexpr RVA firstAddress = 10;
+        constexpr RVA secondAddress = 20;
+
+        AsyncTaskManager manager;
+        manager.findChild<QThreadPool *>()->setMaxThreadCount(2);
+        ControlledDecompiler backend;
+        auto first = QSharedPointer<DecompileTask>::create(&backend, firstAddress);
+        auto second = QSharedPointer<DecompileTask>::create(&backend, secondAddress);
+        QSignalSpy firstFinished(first.data(), &AsyncTask::finished);
+        QSignalSpy secondStarted(second.data(), &AsyncTask::logChanged);
+        QSignalSpy secondFinished(second.data(), &AsyncTask::finished);
+
+        manager.start(first);
+        QTRY_COMPARE(backend.addresses.size(), 1);
+        QCOMPARE(backend.addresses.first(), firstAddress);
+        manager.start(second);
+        QTRY_COMPARE(secondStarted.size(), 1);
+
+        if (cancelQueued) {
+            second->interrupt();
+            QTRY_COMPARE(secondFinished.size(), 1);
+            QCOMPARE(backend.cancelCount, 0);
+            QCOMPARE(backend.addresses.size(), 1);
+            QVERIFY(firstFinished.isEmpty());
+        }
+
+        std::thread completion([&backend]() { backend.complete(); });
+        completion.join();
+        QTRY_COMPARE(firstFinished.size(), 1);
+        std::unique_ptr<RCodeMeta, decltype(&r_codemeta_free)>
+            firstCode(first->takeCode(), &r_codemeta_free);
+        QVERIFY(firstCode);
+        QCOMPARE(QString::fromUtf8(firstCode->code), QString::number(firstAddress));
+
+        if (!cancelQueued) {
+            QTRY_COMPARE(backend.addresses.size(), 2);
+            QCOMPARE(backend.addresses.last(), secondAddress);
+            QVERIFY(secondFinished.isEmpty());
+            backend.complete();
+            QTRY_COMPARE(secondFinished.size(), 1);
+        }
+        std::unique_ptr<RCodeMeta, decltype(&r_codemeta_free)>
+            secondCode(second->takeCode(), &r_codemeta_free);
+        QVERIFY(secondCode);
+        QCOMPARE(
+            QString::fromUtf8(secondCode->code),
+            cancelQueued ? QStringLiteral("Decompilation cancelled")
+                         : QString::number(secondAddress));
     }
 
     void cancelR2sleighDecompilation()
