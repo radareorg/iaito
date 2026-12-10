@@ -218,7 +218,11 @@ void HexWidget::updateFlagBackgroundRanges(uint64_t startAddr, uint64_t lastAddr
             flagBackgroundRanges.cend(),
             [&](const FlagBackgroundRange &r) { return r.start == start && r.end == end; });
         if (!known) {
+#if R2_ABIVERSION >= 203
             const RFlagItemMeta *fim = r_flag_get_meta(rf, fi->id);
+#else
+            RFlagItemMeta *fim = r_flag_get_meta(rf, fi->id);
+#endif
             QColor bg = (fim && fim->color) ? QColor(QString::fromUtf8(fim->color)) : borderColor;
             bg.setAlphaF(0.3);
             flagBackgroundRanges.append({start, end, bg, QByteArray(fi->name)});
@@ -2911,7 +2915,11 @@ QString HexWidget::getFlagsAndComment(uint64_t address)
             // Build single entry for the flag
             QString entry = QString::fromUtf8(fi->name);
             entry += QString(" (size: %1").arg(fi->size);
+#if R2_ABIVERSION >= 203
             const RFlagItemMeta *fim = r_flag_get_meta(rf, fi->id);
+#else
+            RFlagItemMeta *fim = r_flag_get_meta(rf, fi->id);
+#endif
             if (fim && fim->color) {
                 entry += QString(", color: %1").arg(QString::fromUtf8(fim->color));
             }
