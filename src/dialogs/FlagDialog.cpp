@@ -49,7 +49,7 @@ FlagDialog::FlagDialog(RVA offset, ut64 defaultSize, QWidget *parent)
     ui->sizeEdit->setText(QString::number(defaultSize));
     if (flag) {
         ui->sizeEdit->setText(QString::number(flag->size));
-        RFlagItemMeta *fim = r_flag_get_meta(Core()->core()->flags, flag->id);
+        const RFlagItemMeta *fim = r_flag_get_meta(Core()->core()->flags, flag->id);
         if (fim) {
             if (fim->comment) {
                 ui->commentEdit->setText(QString(fim->comment));
