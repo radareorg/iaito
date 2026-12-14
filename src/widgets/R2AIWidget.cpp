@@ -270,7 +270,8 @@ QList<AssistantPart> splitAssistantOutput(QString text, const QString &finalRepl
         if (!content.isEmpty() && content != QLatin1String("<no output>")) {
             const QString toolName = match.captured(2).trimmed();
             result.append(
-                AssistantPart{{}, std::move(body), toolName.isEmpty() ? QStringLiteral("?") : toolName});
+                AssistantPart{
+                    {}, std::move(body), toolName.isEmpty() ? QStringLiteral("?") : toolName});
         }
         pos = bodyEnd;
     }
