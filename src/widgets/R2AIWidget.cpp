@@ -237,7 +237,7 @@ QList<AssistantPart> splitAssistantOutput(QString text, const QString &finalRepl
         QString dialogue;
         const QString markdown = formatThinking(block, dialogue);
         if (!markdown.isEmpty()) {
-            result.append({markdown, dialogue.trimmed(), {}});
+            result.append(AssistantPart{markdown, dialogue.trimmed(), {}});
         }
     };
 
@@ -270,7 +270,7 @@ QList<AssistantPart> splitAssistantOutput(QString text, const QString &finalRepl
         if (!content.isEmpty() && content != QLatin1String("<no output>")) {
             const QString toolName = match.captured(2).trimmed();
             result.append(
-                {{}, std::move(body), toolName.isEmpty() ? QStringLiteral("?") : toolName});
+                AssistantPart{{}, std::move(body), toolName.isEmpty() ? QStringLiteral("?") : toolName});
         }
         pos = bodyEnd;
     }
