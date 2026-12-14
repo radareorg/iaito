@@ -77,8 +77,8 @@ struct FilesystemEvidence::SessionImage
     int fd;
     QByteArray uri;
     QList<Mount> mounts;
-    quint64 size;
-    quint64 offset = 0;
+    ut64 size;
+    ut64 offset = 0;
 
     bool matches(const RIODesc *other) const
     {
