@@ -1,5 +1,6 @@
 #include "DecompilerWidget.h"
 #include "DecompilerTextEdit.h"
+#include "common/CodeMetaRange.h"
 #include "common/ShortcutManager.h"
 #include "menus/ContextMenuIcons.h"
 #include "menus/DecompilerContextMenu.h"
@@ -1880,7 +1881,7 @@ static RCodeMeta *copyCodeMeta(RCodeMeta *source)
 #endif
         RCodeMetaItem *newItem = r_codemeta_item_new();
         r_codemeta_item_copy(newItem, oldItem);
-        r_codemeta_add_item(copy, newItem);
+        addCodeMetaItem(copy, newItem);
     }
     return copy;
 }

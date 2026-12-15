@@ -9,6 +9,19 @@
 #include <cstddef>
 #include <optional>
 
+#include <r_codemeta.h>
+#include <r_version.h>
+
+// radare2 6.1.0 and later store a deep copy. Older versions can keep the
+// original item pointer in the annotation tree.
+inline void addCodeMetaItem(RCodeMeta *code, RCodeMetaItem *mi)
+{
+    r_codemeta_add_item(code, mi);
+#if R2_VERSION_NUMBER >= 60100
+    r_codemeta_item_free(mi);
+#endif
+}
+
 struct CodeMetaRange
 {
     size_t start = 0;
