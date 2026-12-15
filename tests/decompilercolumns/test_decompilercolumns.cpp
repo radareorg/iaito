@@ -12,8 +12,12 @@
 
 #include <algorithm>
 #include <QClipboard>
+#include <QContextMenuEvent>
 #include <QFileInfo>
+#include <QImage>
+#include <QInputDialog>
 #include <QPlainTextEdit>
+#include <QScrollBar>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -177,7 +181,9 @@ private slots:
         TestDecompilerWidget widget(&main);
         widget.getSeekable()->setSynchronization(false);
         auto *edit = widget.findChild<QPlainTextEdit *>("textEdit");
-        QVERIFY(edit);
+        auto *gutter = widget.findChild<QWidget *>("decompilerFoldArea");
+        QVERIFY(edit && gutter);
+        const int foldWidth = gutter->width();
         QVERIFY(widget.showCode(Core()->getDecompilerById("pdc")->decompileSync(0)));
         const QString plain = edit->toPlainText();
         QVERIFY(plain.contains("eax = 0x2a"));
@@ -188,6 +194,10 @@ private slots:
         auto *assemblyAction = menu->findChild<QAction *>("actionShowDisassembly");
         QVERIFY(addressAction && addressAction->isCheckable());
         QVERIFY(assemblyAction && assemblyAction->isCheckable());
+        auto *viewMenu = menu->viewOptionsMenu();
+        QVERIFY(menu->actions().contains(viewMenu->menuAction()));
+        QVERIFY(viewMenu->actions().contains(addressAction));
+        QVERIFY(viewMenu->actions().contains(assemblyAction));
         QVERIFY(!addressAction->isChecked());
         QVERIFY(!assemblyAction->isChecked());
         if (addresses) {
@@ -202,7 +212,7 @@ private slots:
         QCOMPARE(assemblyAction->isChecked(), disassembly);
 
         const QString row = lineContaining(edit, "eax = 0x2a");
-        QCOMPARE(row.contains(RAddressString(4)), addresses);
+        QCOMPARE(gutter->width() > foldWidth, addresses);
         QCOMPARE(row.contains("mov eax, 0x2a"), disassembly);
         const int token = disassembly ? edit->toPlainText().indexOf("mov eax, 0x2a")
                                       : edit->toPlainText().indexOf("eax = 0x2a");
@@ -216,6 +226,7 @@ private slots:
         widget.setAddressColumnVisible(false);
         widget.setDisassemblyColumnVisible(false);
         QCOMPARE(edit->toPlainText(), plain);
+        QCOMPARE(gutter->width(), foldWidth);
         QCOMPARE(widget.getSeekable()->getOffset(), RVA(4));
     }
 
@@ -254,7 +265,6 @@ private slots:
         auto *edit = widget.findChild<QPlainTextEdit *>("textEdit");
         QVERIFY(edit);
         // An offset annotation spanning several lines applies to each line.
-        QCOMPARE(lineContaining(edit, "return;").contains(RAddressString(0)), addresses);
         QCOMPARE(lineContaining(edit, "return;").contains("push rbp"), disassembly);
 
         // Exercise repeated remapping while a context reference is selected.
@@ -265,13 +275,10 @@ private slots:
             edit->setTextCursor(cursor);
             auto *menu = widget.contextMenu();
             QVERIFY(QMetaObject::invokeMethod(menu, "aboutToShowSlot", Qt::DirectConnection));
-            QAction *copyReference = nullptr;
-            for (QAction *action : menu->actions()) {
-                if (action->text().startsWith("Copy address of")) {
-                    copyReference = action;
-                }
-            }
+            auto *copyReference = menu->findChild<QAction *>("actionCopyReferenceAddress");
             QVERIFY(copyReference && copyReference->isVisible());
+            QVERIFY(!menu->actions().contains(copyReference));
+            QVERIFY(widget.actions().contains(copyReference));
             copyReference->trigger();
             QCOMPARE(QApplication::clipboard()->text(), RAddressString(0x20));
 
@@ -302,6 +309,65 @@ private slots:
         QVERIFY(edit);
         QVERIFY(widget.showCode(Decompiler::makeWarning("No function found")));
         QCOMPARE(edit->toPlainText(), QString("No function found"));
+    }
+
+    void addressesStayPinnedDuringHorizontalScroll()
+    {
+        const QString firstLine = QStringLiteral("first(") + QString(512, QLatin1Char('x')) + ");";
+        const QString text = firstLine + '\n' + QString("padding();\n").repeated(80) + "last();\n";
+        RCodeMeta *code = r_codemeta_new(text.toUtf8().constData());
+        auto *first = r_codemeta_item_new();
+        first->type = R_CODEMETA_TYPE_OFFSET;
+        first->start = 0;
+        first->end = firstLine.size();
+        first->offset.offset = 0;
+        r_codemeta_add_item(code, first);
+        auto *last = r_codemeta_item_new();
+        last->type = R_CODEMETA_TYPE_OFFSET;
+        last->start = text.indexOf("last");
+        last->end = text.size();
+        last->offset.offset = 0x20;
+        r_codemeta_add_item(code, last);
+
+        MainWindow main;
+        TestDecompilerWidget widget(&main);
+        widget.getSeekable()->setSynchronization(false);
+        widget.setParent(nullptr);
+        widget.resize(600, 300);
+        widget.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&widget));
+        auto *edit = widget.findChild<QPlainTextEdit *>("textEdit");
+        auto *gutter = widget.findChild<QWidget *>("decompilerFoldArea");
+        QVERIFY(edit && gutter);
+        const int foldWidth = gutter->width();
+        widget.setAddressColumnVisible(true);
+        QVERIFY(widget.showCode(code));
+        QCOMPARE(edit->toPlainText(), text);
+        QVERIFY(gutter->width() > foldWidth);
+        auto addressImage = [gutter, foldWidth]() {
+            return gutter->grab(QRect(foldWidth, 0, gutter->width() - foldWidth, gutter->height()))
+                .toImage();
+        };
+        auto *horizontal = edit->horizontalScrollBar();
+        QVERIFY(horizontal->maximum() > 0);
+        const QImage initial = addressImage();
+        QImage blank = initial;
+        blank.fill(initial.pixelColor(0, 0));
+        QVERIFY(initial != blank);
+        horizontal->setValue(horizontal->maximum());
+        QVERIFY(horizontal->value() > 0);
+        QCOMPARE(addressImage(), initial);
+
+        auto *vertical = edit->verticalScrollBar();
+        QVERIFY(vertical->maximum() > 0);
+        vertical->setValue(vertical->maximum());
+        const QImage afterVerticalScroll = addressImage();
+        QVERIFY(afterVerticalScroll != blank);
+        QVERIFY(afterVerticalScroll != initial);
+
+        widget.setAddressColumnVisible(false);
+        QCOMPARE(gutter->width(), foldWidth);
+        QVERIFY(horizontal->value() > 0);
     }
 
     void hoverAndFollowReference_data()
@@ -681,6 +747,7 @@ private slots:
         QVERIFY(comment && comment->isVisible() && comment->isEnabled());
         QVERIFY(remove);
         QCOMPARE(comment->text(), QString("Add Comment"));
+        QVERIFY(!menu->actions().contains(remove));
 
         const auto editComment = [&](const QString &text) {
             if (keyboard) {
@@ -722,16 +789,22 @@ private slots:
         QCOMPARE(edit->textCursor().positionInBlock(), column);
         QVERIFY(QMetaObject::invokeMethod(menu, "aboutToShowSlot", Qt::DirectConnection));
         QCOMPARE(comment->text(), QString("Edit Comment"));
-        QVERIFY(editComment("edited-comment"));
-        QTRY_VERIFY(edit->toPlainText().contains("edited-comment"));
+        QVERIFY(editComment("comment"));
+        QCOMPARE(Core()->getCommentAt(4), QString("comment"));
+        QTRY_VERIFY(edit->toPlainText().contains("// comment"));
         QVERIFY(!edit->toPlainText().contains("new-comment"));
         QVERIFY(QMetaObject::invokeMethod(menu, "aboutToShowSlot", Qt::DirectConnection));
         QVERIFY(remove->isVisible());
         remove->trigger();
         QVERIFY(Core()->getCommentAt(4).isEmpty());
-        QTRY_VERIFY(!edit->toPlainText().contains("edited-comment"));
+        QTRY_VERIFY(!edit->toPlainText().contains("// comment"));
         QCOMPARE(edit->textCursor().blockNumber(), block);
         QCOMPARE(edit->textCursor().positionInBlock(), column);
+
+        Core()->setComment(4, "first-update");
+        Core()->setComment(4, "latest-update");
+        QTRY_VERIFY(edit->toPlainText().contains("latest-update"));
+        QVERIFY(!edit->toPlainText().contains("first-update"));
     }
 
     void refreshCommentOutsideAnnotationRange()
@@ -754,6 +827,129 @@ private slots:
         QCOMPARE(headerDecompiler->calls, calls + 1);
         Core()->setComment(0x20, "other-function");
         QCOMPARE(headerDecompiler->calls, calls + 1);
+    }
+
+    void renamePdcTokens()
+    {
+        Core()->cmd("af- @ 0");
+        Core()->cmd("wx 554889e54883ec1048897df8e80f000000488b45f8488b0514000000c9c3 @ 0");
+        Core()->cmd("af @ 0");
+        Core()->cmd("afn original_callee @ 0x20");
+        Core()->cmd("f test.global 8 @ 0x30");
+        Core()->setComment(8, QString::fromUtf8("café 🧪🧪🧪🧪🧪🧪"));
+
+        MainWindow main;
+        TestDecompilerWidget widget(&main);
+        widget.getSeekable()->setSynchronization(false);
+        widget.setParent(nullptr);
+        widget.resize(1000, 500);
+        widget.show();
+        QTRY_VERIFY(widget.isVisibleToUser());
+        QVERIFY(QMetaObject::invokeMethod(&widget, "refreshDecompiler", Qt::DirectConnection));
+        auto *edit = widget.findChild<QPlainTextEdit *>("textEdit");
+        QVERIFY(edit);
+        QTRY_VERIFY(edit->toPlainText().contains("original_callee"));
+        QTRY_VERIFY(edit->toPlainText().contains("var_8h"));
+        QTRY_VERIFY(edit->toPlainText().contains("test.global"));
+
+        widget.setAddressColumnVisible(true);
+        widget.setDisassemblyColumnVisible(true);
+        auto *menu = widget.contextMenu();
+        auto *rename = menu->findChild<QAction *>("actionRenameThingHere");
+        auto *comment = menu->findChild<QAction *>("actionAddComment");
+        QVERIFY(rename && comment);
+        QCOMPARE(menu->actions().value(0), rename);
+        QCOMPARE(menu->actions().value(1), comment);
+        auto fillRename = [](const QString &oldName, const QString &newName) {
+            auto *dialog = qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
+            if (!dialog || dialog->textValue() != oldName) {
+                if (auto *modal = qobject_cast<QDialog *>(QApplication::activeModalWidget())) {
+                    modal->reject();
+                }
+                return false;
+            }
+            dialog->setTextValue(newName);
+            dialog->accept();
+            return true;
+        };
+        const auto tokenPosition = [edit](const QString &token) {
+            for (auto block = edit->document()->firstBlock(); block.isValid();
+                 block = block.next()) {
+                const QString line = block.text();
+                const int start = line.indexOf(token, line.indexOf(" | ") + 3);
+                if (start >= 0) {
+                    return block.position() + start + 1;
+                }
+            }
+            return -1;
+        };
+
+        // A mouse context click targets the clicked token even with a selection elsewhere.
+        QTextCursor cursor = edit->document()->find("var_8h");
+        QVERIFY(cursor.hasSelection());
+        edit->setTextCursor(cursor);
+        const int call = tokenPosition("0x20 ()");
+        QVERIFY(call > 0);
+        cursor.setPosition(call);
+        const QPoint point = edit->cursorRect(cursor).center();
+        const QPoint global = edit->viewport()->mapToGlobal(point);
+        bool renamed = false;
+        QTimer::singleShot(0, [&] {
+            if (!rename->isVisible() || !rename->isEnabled()
+                || rename->text() != "Rename Function...") {
+                menu->close();
+                return;
+            }
+            QTimer::singleShot(0, [&] {
+                renamed = fillRename("original_callee", "renamed_callee");
+            });
+            menu->setActiveAction(rename);
+            QTest::keyClick(menu, Qt::Key_Return);
+        });
+        QContextMenuEvent contextEvent(QContextMenuEvent::Mouse, point, global);
+        QApplication::sendEvent(edit->viewport(), &contextEvent);
+        QVERIFY(renamed);
+        QCOMPARE(Core()->cmdRawAt("afn", 0x20).trimmed(), QString("renamed_callee"));
+        QTRY_VERIFY(edit->toPlainText().contains("renamed_callee"));
+
+        const auto renameAtCaret = [&](const QString &oldName, const QString &newName) {
+            const int position = tokenPosition(oldName);
+            if (position < 0) {
+                return false;
+            }
+            QTextCursor cursor(edit->document());
+            cursor.setPosition(position);
+            edit->setTextCursor(cursor);
+            widget.activateWindow();
+            if (!QTest::qWaitForWindowActive(&widget)) {
+                return false;
+            }
+            edit->setFocus();
+            bool accepted = false;
+            QTimer timer;
+            timer.setSingleShot(true);
+            connect(&timer, &QTimer::timeout, [&] { accepted = fillRename(oldName, newName); });
+            timer.start(0);
+            QTest::keyClick(edit, Qt::Key_N);
+            return accepted;
+        };
+
+        // pdc emits no offset for the parameter in the function signature.
+        QVERIFY(renameAtCaret("arg1", "renamed_arg"));
+        QTRY_VERIFY(edit->toPlainText().contains("renamed_arg"));
+        QVERIFY(renameAtCaret("var_8h", "renamed_local"));
+        QTRY_VERIFY(edit->toPlainText().contains("renamed_local"));
+        QVERIFY(renameAtCaret("test.global", "renamed.global"));
+        QTRY_VERIFY(edit->toPlainText().contains("renamed.global"));
+
+        const auto vars = Core()->getVariables(0);
+        QVERIFY(std::any_of(vars.begin(), vars.end(), [](const auto &var) {
+            return var.name == "renamed_local";
+        }));
+        QVERIFY(std::any_of(vars.begin(), vars.end(), [](const auto &var) {
+            return var.name == "renamed_arg";
+        }));
+        QVERIFY(!Core()->flagNameAt(0x30, {QStringLiteral("renamed.global")}).isEmpty());
     }
 };
 

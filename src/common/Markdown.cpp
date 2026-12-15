@@ -30,7 +30,11 @@ QString markdownStyleSheet()
         ".task-checkbox { font-family: sans-serif; }");
 }
 
-void setDocumentMarkdown(QTextDocument *document, const QString &markdown)
+} // namespace
+
+namespace Markdown {
+
+void renderDocument(QTextDocument *document, const QString &markdown)
 {
     if (!document) {
         return;
@@ -47,10 +51,6 @@ void setDocumentMarkdown(QTextDocument *document, const QString &markdown)
     document->setPlainText(markdown);
 #endif
 }
-
-} // namespace
-
-namespace Markdown {
 
 void configureBrowser(QTextBrowser *browser)
 {
@@ -70,7 +70,7 @@ void render(QTextBrowser *browser, const QString &markdown)
 
     QScrollBar *bar = browser->verticalScrollBar();
     const bool wasAtBottom = !bar || bar->value() >= bar->maximum() - 4;
-    setDocumentMarkdown(browser->document(), markdown);
+    renderDocument(browser->document(), markdown);
     if (bar && wasAtBottom) {
         bar->setValue(bar->maximum());
     }

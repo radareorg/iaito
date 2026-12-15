@@ -1,7 +1,10 @@
 #include "ConsoleWidget.h"
+#include "common/CommandProcess.h"
+#include "common/FilePaths.h"
 #include "common/Helpers.h"
 #include "common/ShortcutManager.h"
 #include "common/SvgIconEngine.h"
+#include "common/theme/TouchScrollController.h"
 #include "core/Iaito.h"
 #include "ui_ConsoleWidget.h"
 #include <iostream>
@@ -9,16 +12,19 @@
 #include <QCompleter>
 #include <QDir>
 #include <QMenu>
+#include <QProcess>
 #include <QScrollBar>
 #include <QSettings>
 #include <QShortcut>
 #include <QStringListModel>
+#include <QStyle>
 #include <QTimer>
 #include <QToolButton>
 #include <QUuid>
 
 #ifdef Q_OS_WIN
 #include <io.h>
+#include <qt_windows.h>
 #define dup2 _dup2
 #define dup _dup
 #define fileno _fileno
@@ -46,6 +52,9 @@ static const char *refreshAllCommandPrefixes[] = {
     "aa",
     "af",
     "avg",
+    "m ",
+    "m-",
+    "o",
     "w",
 };
 
@@ -76,6 +85,7 @@ ConsoleWidget::ConsoleWidget(MainWindow *main)
     , historyDownShortcut(nullptr)
 {
     ui->setupUi(this);
+    TouchScrollController::enableTextZoom(ui->outputTextEdit);
 
     // Adjust console lineedit
     ui->r2InputLineEdit->setTextMargins(10, 0, 0, 0);
@@ -175,10 +185,27 @@ ConsoleWidget::ConsoleWidget(MainWindow *main)
         " border: 1px solid palette(mid); border-radius: 4px; padding: 1px 8px; }"));
     ui->gridLayout->addWidget(languageButton, 0, 0);
     connect(languageButton, &QToolButton::clicked, this, [this]() {
-        setJsMode(!jsMode);
+        if (!commandTask.isNull()) {
+            return;
+        }
+        Language next = Language::R2;
+        if (language == Language::R2) {
+            next = Language::JavaScript;
+        } else if (language != Language::Shell && shellCommandsSupported) {
+            next = Language::Shell;
+        }
+        if (language == Language::JavaScript) {
+            for (const auto &plugin : Core()->getRCorePluginDescriptions()) {
+                if (plugin.name == QStringLiteral("r2xsql")) {
+                    next = Language::Sql;
+                    break;
+                }
+            }
+        }
+        setLanguage(next);
         ui->r2InputLineEdit->setFocus(Qt::OtherFocusReason);
     });
-    setJsMode(false);
+    setLanguage(Language::R2);
 
     connect(Core(), &IaitoCore::debugTaskStateChanged, this, [this]() {
         languageButton->setVisible(!Core()->isRedirectableDebugee());
@@ -200,6 +227,13 @@ ConsoleWidget::ConsoleWidget(MainWindow *main)
 
 ConsoleWidget::~ConsoleWidget()
 {
+#if QT_CONFIG(process)
+    if (consoleProcess) {
+        // QProcess may emit signals while its destructor waits for the child to exit.
+        consoleProcess->disconnect();
+        delete consoleProcess;
+    }
+#endif
 #ifndef Q_OS_WIN
     ::close(stdinFile);
     remove(stdinFifoPath.toStdString().c_str());
@@ -263,21 +297,37 @@ void ConsoleWidget::removeLastLine()
     ui->outputTextEdit->setTextCursor(cur);
 }
 
-void ConsoleWidget::setJsMode(bool enabled)
+void ConsoleWidget::setLanguage(Language language)
 {
-    jsMode = enabled;
-    languageButton->setText(jsMode ? QStringLiteral("js") : QStringLiteral("r2"));
-    languageButton->setToolTip(
-        jsMode ? tr("r2js oneliners (click to switch to r2 commands)")
-               : tr("radare2 commands (click to switch to r2js)"));
-    ui->r2InputLineEdit->setPlaceholderText(
-        jsMode ? tr(" Type r2js expression here") : tr(" Type \"?\" for help"));
+    if (this->language == Language::Shell || language == Language::Shell) {
+        invalidateHistoryPosition();
+    }
+    this->language = language;
+    switch (language) {
+    case Language::R2:
+        languageButton->setText(QStringLiteral("r2"));
+        ui->r2InputLineEdit->setPlaceholderText(tr(" Type \"?\" for help"));
+        break;
+    case Language::JavaScript:
+        languageButton->setText(QStringLiteral("js"));
+        ui->r2InputLineEdit->setPlaceholderText(tr(" Type r2js expression here"));
+        break;
+    case Language::Sql:
+        languageButton->setText(QStringLiteral("sql"));
+        ui->r2InputLineEdit->setPlaceholderText(tr(" Type SQL statement here"));
+        break;
+    case Language::Shell:
+        languageButton->setText(QStringLiteral("sh"));
+        ui->r2InputLineEdit->setPlaceholderText(tr(" Type a system command"));
+        break;
+    }
+    languageButton->setToolTip(tr("Click to switch console language"));
     disableCompletion();
 }
 
 void ConsoleWidget::executeCommand(const QString &input)
 {
-    if (!commandTask.isNull()) {
+    if (!commandTask.isNull() || consoleProcess) {
         return;
     }
     if (input == "clear" || input == "cls") {
@@ -285,18 +335,37 @@ void ConsoleWidget::executeCommand(const QString &input)
         this->clear();
         return;
     }
-    ui->r2InputLineEdit->setEnabled(false);
-
-    const QString prompt = jsMode ? QStringLiteral("]js> ") : QStringLiteral("]> ");
+    if (language == Language::Shell) {
+        addOutput(QStringLiteral("sh> ") + input);
+        historyAdd(input);
+        runShellCommand(input);
+        return;
+    }
+    const QString prompt = language == Language::R2
+                               ? QStringLiteral("]> ")
+                               : QStringLiteral("]%1> ").arg(languageButton->text());
     QString cmd_line = "[" + RAddressString(Core()->getOffset()) + prompt + input;
     addOutput(cmd_line);
 
-    const QString command = jsMode ? QStringLiteral("js base64:")
-                                         + QString::fromLatin1(input.toUtf8().toBase64())
-                                   : input;
+    const QString trimmed = input.trimmed();
+    if (language == Language::R2 && trimmed.startsWith(QLatin1String("r2pm"))
+        && (trimmed.size() == 4 || trimmed.at(4).isSpace() || trimmed.at(4) == QLatin1Char('-'))) {
+        historyAdd(input);
+        runPackageManager(trimmed.mid(4));
+        return;
+    }
+
+    ui->r2InputLineEdit->setEnabled(false);
+    QString command = input;
+    if (language == Language::JavaScript) {
+        command = QStringLiteral("js base64:") + QString::fromLatin1(input.toUtf8().toBase64());
+    } else if (language == Language::Sql) {
+        command = QStringLiteral("b64:'")
+                  + QString::fromLatin1((QStringLiteral("sql ") + input).toUtf8().toBase64());
+    }
     RVA oldOffset = Core()->getOffset();
-    bool refreshAll = jsMode || consoleCommandRefreshesAll(command);
-    bool isPiped = !jsMode && command.contains(">");
+    bool refreshAll = language != Language::R2 || consoleCommandRefreshesAll(command);
+    bool isPiped = language == Language::R2 && command.contains(">");
 #if MONOTHREAD
     QString result;
     if (isPiped) {
@@ -343,6 +412,149 @@ void ConsoleWidget::executeCommand(const QString &input)
 #endif
 }
 
+void ConsoleWidget::runPackageManager(const QString &arguments)
+{
+#if QT_CONFIG(process)
+    const QString executable = Iaito::findRadareTool(QStringLiteral("r2pm"));
+    if (executable.isEmpty()) {
+        addOutput(tr("Could not find r2pm. Install the radare2 command-line tools."));
+        return;
+    }
+
+    QStringList args;
+    int count = 0;
+    char **argv = r_str_argv(arguments.toUtf8().constData(), &count);
+    if (!argv) {
+        addOutput(tr("Could not read the r2pm arguments."));
+        return;
+    }
+    for (int i = 0; i < count; ++i) {
+        args.append(QString::fromUtf8(argv[i]));
+    }
+    r_str_argv_free(argv);
+
+    auto *process = new CommandProcess(this, CommandProcess::Kind::PackageManager);
+    process->setProcessEnvironment(Iaito::radareToolEnvironment(executable));
+    process->setProgram(executable);
+    process->setArguments(args);
+    runConsoleProcess(process);
+#else
+    Q_UNUSED(arguments);
+    addOutput(tr("This iaito build cannot run r2pm."));
+#endif
+}
+
+void ConsoleWidget::runShellCommand(const QString &input)
+{
+#if QT_CONFIG(process)
+    auto *process = new CommandProcess(this, CommandProcess::Kind::Shell);
+    if (!process->setShellCommand(input)) {
+        delete process;
+        addOutput(tr("Could not locate cmd.exe."));
+        return;
+    }
+    runConsoleProcess(process);
+#else
+    Q_UNUSED(input);
+#endif
+}
+
+#if QT_CONFIG(process)
+void ConsoleWidget::runConsoleProcess(CommandProcess *process)
+{
+    consoleProcess = process;
+    const QIcon executeIcon = ui->execButton->icon();
+    const QString executeToolTip = ui->execButton->toolTip();
+    if (process->isShell) {
+        languageButton->setEnabled(false);
+        ui->execButton->setIcon(style()->standardIcon(QStyle::SP_MediaStop));
+        ui->execButton->setToolTip(tr("Stop shell command"));
+    } else {
+        ui->r2InputLineEdit->setEnabled(false);
+    }
+
+    const auto printOutput = [this, process](bool final) {
+        constexpr int shellOutputLineLimit = 4096;
+        bool truncated;
+        const auto output = process->readOutput(truncated);
+
+        const auto length = final || truncated ? output.size() : output.lastIndexOf('\n') + 1;
+        process->pendingOutput += output.left(length);
+        if ((length > 0 || final || truncated) && !process->pendingOutput.isEmpty()) {
+            if (process->pendingOutput.endsWith('\n')) {
+                process->pendingOutput.chop(1);
+            }
+            QString text = QString::fromLocal8Bit(process->pendingOutput);
+            if (process->isShell) {
+                // Keep unusually long lines from monopolizing wrapped text layout.
+                decltype(text.size()) lineStart = 0;
+                while (lineStart + shellOutputLineLimit < text.size()) {
+                    auto split = lineStart + shellOutputLineLimit;
+                    const auto newline = text.indexOf(QLatin1Char('\n'), lineStart);
+                    if (newline >= 0 && newline <= split) {
+                        lineStart = newline + 1;
+                        continue;
+                    }
+                    if (text.at(split).isLowSurrogate()) {
+                        --split;
+                    }
+                    text.insert(split, QLatin1Char('\n'));
+                    lineStart = split + 1;
+                }
+            }
+            addOutput(text);
+            process->pendingOutput.clear();
+        }
+        process->pendingOutput += output.mid(length);
+        if (truncated) {
+            addOutput(
+                tr("Shell output truncated after %1 KiB.").arg(CommandProcess::ShellOutputLimitKiB));
+        }
+    };
+    const auto finish = [this, process, executeIcon, executeToolTip]() {
+        consoleProcess = nullptr;
+        if (process->isShell) {
+            languageButton->setEnabled(true);
+            ui->execButton->setIcon(executeIcon);
+            ui->execButton->setToolTip(executeToolTip);
+        } else {
+            ui->r2InputLineEdit->setEnabled(true);
+        }
+        process->deleteLater();
+    };
+    const QString name = process->isShell ? QStringLiteral("sh") : QStringLiteral("r2pm");
+    connect(process, &QProcess::readyReadStandardOutput, this, [printOutput]() {
+        printOutput(false);
+    });
+    connect(
+        process,
+        QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+        this,
+        [this, process, name, printOutput, finish](int exitCode, QProcess::ExitStatus status) {
+            printOutput(true);
+            if (!process->stopMessage.isEmpty()) {
+                addOutput(process->stopMessage);
+            } else if (status != QProcess::NormalExit) {
+                addOutput(tr("%1 stopped unexpectedly.").arg(name));
+            } else if (exitCode != 0) {
+                addOutput(tr("%1 exited with code %2.").arg(name).arg(exitCode));
+            }
+            finish();
+        });
+    connect(
+        process,
+        &QProcess::errorOccurred,
+        this,
+        [this, process, name, finish](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart) {
+                addOutput(tr("Could not start %1. %2").arg(name, process->errorString()));
+                finish();
+            }
+        });
+    process->start();
+}
+#endif
+
 void ConsoleWidget::sendToStdin(const QString &input)
 {
 #if R2__UNIX__
@@ -385,7 +597,7 @@ void ConsoleWidget::setWrap(bool wrap)
 void ConsoleWidget::on_r2InputLineEdit_returnPressed()
 {
     QString input = ui->r2InputLineEdit->text();
-    if (input.isEmpty()) {
+    if (input.isEmpty() || consoleProcess) {
         return;
     }
     executeCommand(input);
@@ -404,6 +616,12 @@ void ConsoleWidget::on_debugeeInputLineEdit_returnPressed()
 
 void ConsoleWidget::on_execButton_clicked()
 {
+#if QT_CONFIG(process)
+    if (consoleProcess && consoleProcess->isShell) {
+        consoleProcess->stopShell(tr("Shell command stopped."));
+        return;
+    }
+#endif
     on_r2InputLineEdit_returnPressed();
 }
 
@@ -419,14 +637,15 @@ void ConsoleWidget::showCustomContextMenu(const QPoint &pt)
 
 void ConsoleWidget::historyNext()
 {
-    if (!history.isEmpty()) {
+    const auto &entries = commandHistory();
+    if (!entries.isEmpty()) {
         if (lastHistoryPosition > invalidHistoryPos) {
-            if (lastHistoryPosition >= history.size()) {
-                lastHistoryPosition = history.size() - 1;
+            if (lastHistoryPosition >= entries.size()) {
+                lastHistoryPosition = entries.size() - 1;
             }
             lastHistoryPosition--;
             if (lastHistoryPosition >= 0) {
-                ui->r2InputLineEdit->setText(history.at(lastHistoryPosition));
+                ui->r2InputLineEdit->setText(entries.at(lastHistoryPosition));
             } else {
                 ui->r2InputLineEdit->clear();
             }
@@ -436,17 +655,18 @@ void ConsoleWidget::historyNext()
 
 void ConsoleWidget::historyPrev()
 {
-    if (!history.isEmpty()) {
-        if (lastHistoryPosition >= history.size() - 1) {
-            lastHistoryPosition = history.size() - 2;
+    const auto &entries = commandHistory();
+    if (!entries.isEmpty()) {
+        if (lastHistoryPosition >= entries.size() - 1) {
+            lastHistoryPosition = entries.size() - 2;
         }
-        ui->r2InputLineEdit->setText(history.at(++lastHistoryPosition));
+        ui->r2InputLineEdit->setText(entries.at(++lastHistoryPosition));
     }
 }
 
 void ConsoleWidget::triggerCompletion()
 {
-    if (completionActive || jsMode) {
+    if (completionActive || language != Language::R2) {
         return;
     }
     completionActive = true;
@@ -502,13 +722,19 @@ void ConsoleWidget::scrollOutputToEnd()
     ui->outputTextEdit->verticalScrollBar()->setValue(maxValue);
 }
 
+QStringList &ConsoleWidget::commandHistory()
+{
+    return language == Language::Shell ? shellHistory : history;
+}
+
 void ConsoleWidget::historyAdd(const QString &input)
 {
-    if (history.size() + 1 > maxHistoryEntries) {
-        history.removeLast();
+    auto &entries = commandHistory();
+    if (entries.size() + 1 > maxHistoryEntries) {
+        entries.removeLast();
     }
 
-    history.prepend(input);
+    entries.prepend(input);
 
     invalidateHistoryPosition();
 }

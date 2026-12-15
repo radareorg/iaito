@@ -9,7 +9,7 @@
 #include <QString>
 #include <QTimer>
 
-class R2AiDecompiler : public Decompiler
+class R2AiDecompiler : public Decompiler, public R2CommandDecompiler
 {
     Q_OBJECT
 
@@ -19,15 +19,10 @@ private:
     int taskId = 0;
     QString taskCacheKey;
     QString taskLastOutput;
-    bool previousAsyncPurge = false;
-    bool asyncPurgeSaved = false;
     mutable bool offsetCommandChecked = false;
     mutable bool offsetCommandAvailable = false;
 
     QString cacheKeyForAddr(RVA addr) const;
-    QString decompileCommand(RVA addr) const;
-    void ensureAsyncConfig();
-    void restoreAsyncPurgeConfig();
     void finishWithCode(RCodeMeta *code, bool storeInCache);
     void finishWithWarning(const QString &message);
     void clearCache();
@@ -40,6 +35,8 @@ public:
     ~R2AiDecompiler() override;
     void decompileAt(RVA addr) override;
     RCodeMeta *decompileSync(RVA addr) override;
+    QString commandAt(RVA addr) const override;
+    QString codeFromOutput(const QByteArray &output) const override;
     void cancel() override;
     void setOption(const QString &key, const QString &value) override;
 

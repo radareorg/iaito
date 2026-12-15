@@ -39,6 +39,8 @@ public:
     Highlighter *highlighter;
 
     static QString getWidgetType();
+    QVariantMap serializeViewProprties() override;
+    void deserializeViewProperties(const QVariantMap &properties) override;
 
 public slots:
     void initParsing();
@@ -50,7 +52,16 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    enum class SidePanelPosition { Left, Right, Bottom, Hidden };
+    struct SidePanelTab
+    {
+        QWidget *page;
+        QString title;
+    };
+
     std::unique_ptr<Ui::HexdumpWidget> ui;
+    SidePanelPosition sidePanelPosition = SidePanelPosition::Bottom;
+    QList<SidePanelTab> sidePanelTabs;
 
     uint64_t current_address = 0;
     bool sent_seek = false;
@@ -70,7 +81,10 @@ private:
     void refreshSelectionInfo();
     void updateParseWindow(RVA start_address, RVA end_address);
     void clearParseWindow();
-    void showSidePanel(bool show);
+    void initSidePanelMenu();
+    void setSidePanelPosition(SidePanelPosition position);
+    void setSidePanelTabVisible(QWidget *page, bool visible);
+    void resizeSidePanel(int percent);
 
     QString getWindowTitle() const override;
     // Helper to write edited value fields back to memory

@@ -1,5 +1,6 @@
 #include "core/DockManager.h"
 #include "common/theme/IaitoStyle.h"
+#include "common/theme/TouchTabBarController.h"
 #include "core/MainWindow.h"
 #include "core/QtDockBackend.h"
 #include "widgets/IaitoDockWidget.h"
@@ -7,12 +8,12 @@
 #include <QAbstractScrollArea>
 #include <QAction>
 #include <QApplication>
+#include <QComboBox>
 #include <QContextMenuEvent>
 #include <QCursor>
 #include <QDockWidget>
 #include <QEvent>
 #include <QEventLoop>
-#include <QFontMetrics>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHash>
@@ -47,6 +48,19 @@ static const char *dockHandleResizeGripProperty = "iaitoDockHandleResizeGrip";
 static const char *dockTabCloseButtonIndexProperty = "iaitoDockTabCloseButtonIndex";
 static const char *dockTabBarConfiguredProperty = "iaitoDockTabBarConfigured";
 
+QWidget *dockTabComboBar(QTabBar *tabBar)
+{
+    const auto name = QStringLiteral("dockTabComboBar");
+    return tabBar->findChild<QWidget *>(name, Qt::FindDirectChildrenOnly);
+}
+
+bool sharesDockTabGroup(const QSet<IaitoDockWidget *> &first, const QSet<IaitoDockWidget *> &second)
+{
+    // Qt can rebuild tab bars. Match panels so a single moved panel does
+    // not carry the display mode into another group.
+    return (first & second).size() >= 2;
+}
+
 bool touchTheme()
 {
     const auto *style = IaitoStyle::instance();
@@ -57,17 +71,6 @@ bool windowsTheme()
 {
     const auto *style = IaitoStyle::instance();
     return style && style->theme().skin == Skin::Windows;
-}
-
-QSize dockChromeSize()
-{
-    const auto *style = IaitoStyle::instance();
-    QSize size = touchTheme() ? QSize(24, 48) : QSize(16, 18);
-    if (style && style->theme().skin == Skin::Windows) {
-        size = QSize(style->theme().metrics.iconSize, style->theme().metrics.controlHeight);
-    }
-    size.setHeight(qMax(size.height(), QFontMetrics(qApp->font()).height() + 4));
-    return size;
 }
 
 // Four opaque strips outline the active frame without changing its layout.
@@ -197,7 +200,7 @@ QWidget *newDockDragHandleTitleBar(QWidget *parent, bool withControls, bool with
     handle->setProperty("touchDockHandle", touchTheme());
     const bool classic = windowsTheme();
     handle->setProperty("classicDockHandle", classic);
-    const QSize chromeSize = dockChromeSize();
+    const QSize chromeSize = IaitoStyle::panelButtonSize();
     handle->setProperty("dockChromeSize", chromeSize);
     handle->setCursor(Qt::SizeAllCursor);
     handle->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -444,27 +447,50 @@ void DockManager::addWidget(IaitoDockWidget *widget)
     dockWidgets.push_back(widget);
     connect(widget, &QDockWidget::visibilityChanged, this, [this, widget](bool) {
         if (!dockRelayoutInProgress) {
-            const bool hidden = widget->isHidden();
-            if (!maximizedLayoutState.isEmpty()
-                && ((widget == maximizedDock && hidden)
-                    || (widget != maximizedDock && !hidden && !widget->isFloating()))) {
-                // Closing the expanded panel or opening another panel leaves
-                // maximization while preserving the requested visibility.
-                restoreMaximizedPanel();
-                widget->setVisible(!hidden);
-                if (!hidden) {
-                    widget->raise();
-                }
+            if (maximizedPanelVisibilityChanged(widget)) {
+                // Qt emits this signal while traversing the dock layout. Restoring
+                // the saved state here would invalidate the layout it is applying.
+                const QPointer<IaitoDockWidget> guardedDock(widget);
+                QMetaObject::invokeMethod(
+                    this,
+                    [this, guardedDock]() {
+                        if (!pendingMaximizedFloatingChanges && guardedDock
+                            && maximizedPanelVisibilityChanged(guardedDock)) {
+                            restoreMaximizedPanel();
+                        }
+                    },
+                    Qt::QueuedConnection);
             }
             emit layoutMutated();
         }
+        if (!compactDockTabGroups.isEmpty()) {
+            requestUpdateTabBars();
+        }
         requestUpdateActiveFrame();
+    });
+    connect(widget, &QWidget::windowTitleChanged, this, [this]() {
+        if (!compactDockTabGroups.isEmpty()) {
+            requestUpdateTabBars();
+        }
     });
     connect(widget, &QDockWidget::topLevelChanged, this, [this, widget](bool floating) {
         if (!dockRelayoutInProgress) {
             if (!maximizedLayoutState.isEmpty()) {
-                restoreMaximizedPanel();
-                widget->setFloating(floating);
+                const QPointer<IaitoDockWidget> guardedDock(widget);
+                ++pendingMaximizedFloatingChanges;
+                QMetaObject::invokeMethod(
+                    this,
+                    [this, guardedDock, floating]() {
+                        --pendingMaximizedFloatingChanges;
+                        if (guardedDock && guardedDock->isFloating() == floating
+                            && !maximizedLayoutState.isEmpty()) {
+                            restoreMaximizedPanel();
+                            if (guardedDock) {
+                                guardedDock->setFloating(floating);
+                            }
+                        }
+                    },
+                    Qt::QueuedConnection);
             }
             emit layoutMutated();
         }
@@ -480,6 +506,15 @@ void DockManager::removeWidget(IaitoDockWidget *widget)
     restoreMaximizedPanel();
     dockWidgets.removeAll(widget);
     pluginDocks.removeAll(widget);
+    for (auto &group : compactDockTabGroups) {
+        group.remove(widget);
+    }
+    compactDockTabGroups.erase(
+        std::remove_if(
+            compactDockTabGroups.begin(),
+            compactDockTabGroups.end(),
+            [](const auto &group) { return group.size() < 2; }),
+        compactDockTabGroups.end());
     if (activeDock == widget) {
         setActiveDock(nullptr);
     }
@@ -619,7 +654,7 @@ void DockManager::configureDockWidget(QDockWidget *dock)
         && titleBar->property(dockHandleResizeGripProperty).toBool() == floating
         && titleBar->property("touchDockHandle").toBool() == touchTheme()
         && titleBar->property("classicDockHandle").toBool() == windowsTheme()
-        && titleBar->property("dockChromeSize").toSize() == dockChromeSize()) {
+        && titleBar->property("dockChromeSize").toSize() == IaitoStyle::panelButtonSize()) {
         if (wantControls) {
             if (auto *label = titleBar->findChild<QLabel *>(QStringLiteral("dockDragHandleTitle"))) {
                 label->setText(dock->windowTitle());
@@ -736,6 +771,7 @@ bool DockManager::updateEmptyDockTabBar(QTabBar *tabBar)
             QStringLiteral("dockTabCloseButton"), Qt::FindDirectChildrenOnly)) {
         button->hide();
     }
+    updateDockTabComboBox(tabBar);
     tabBar->hide();
     return true;
 }
@@ -762,17 +798,17 @@ bool DockManager::configureDockTabBar(QTabBar *tabBar)
                 "QTabBar::tab { min-height: 32px; padding: 4px 8px; }"
                 "QTabBar QToolButton { min-width: 32px; }"));
         }
+        updateDockTabComboBox(tabBar);
         return true;
     }
     const bool configured = tabBar->property(dockTabBarConfiguredProperty).toBool();
     tabBar->setProperty(dockTabBarConfiguredProperty, true);
+    IaitoStyle::stylePanelTabs(tabBar);
     tabBar->setMouseTracking(true);
     tabBar->setAttribute(Qt::WA_Hover, true);
     tabBar->setMovable(true);
     tabBar->setTabsClosable(false);
     tabBar->setExpanding(true);
-    tabBar->setElideMode(Qt::ElideRight);
-    tabBar->setUsesScrollButtons(true);
     // The icon and hover close button share one slot; neither changes the tab width.
     for (int i = 0; i < tabBar->count(); ++i) {
         if (!qobject_cast<QLabel *>(tabBar->tabButton(i, QTabBar::LeftSide))) {
@@ -782,7 +818,7 @@ bool DockManager::configureDockTabBar(QTabBar *tabBar)
             icon->setAttribute(Qt::WA_TransparentForMouseEvents);
             tabBar->setTabButton(i, QTabBar::LeftSide, icon);
         }
-        const int iconSize = dockChromeSize().width();
+        const int iconSize = IaitoStyle::panelButtonSize().width();
         tabBar->tabButton(i, QTabBar::LeftSide)->setFixedSize(iconSize, iconSize);
         // Do not also let Qt reserve a separate icon next to the title.
         tabBar->setTabIcon(i, QIcon());
@@ -807,13 +843,18 @@ bool DockManager::configureDockTabBar(QTabBar *tabBar)
         });
     }
 
+    updateDockTabComboBox(tabBar);
     updateDockTabCloseButtons(tabBar);
     return true;
 }
 
 bool DockManager::isMainDockTabBar(QTabBar *tabBar) const
 {
-    if (!tabBar || tabBar->count() == 0 || tabBar->visibleRegion().isEmpty()) {
+    if (!tabBar || tabBar->count() == 0 || !tabBar->isVisible()) {
+        return false;
+    }
+    auto *comboBar = dockTabComboBar(tabBar);
+    if (tabBar->visibleRegion().isEmpty() && !(comboBar && comboBar->isVisible())) {
         return false;
     }
 
@@ -825,6 +866,147 @@ bool DockManager::isMainDockTabBar(QTabBar *tabBar) const
     return true;
 }
 
+QSet<IaitoDockWidget *> DockManager::dockTabGroup(QTabBar *tabBar) const
+{
+    QSet<IaitoDockWidget *> group;
+    for (int i = 0; i < tabBar->count(); ++i) {
+        if (auto *dock = dockForDockTab(tabBar, i)) {
+            group.insert(dock);
+        }
+    }
+    return group;
+}
+
+void DockManager::updateDockTabComboBox(QTabBar *tabBar)
+{
+    auto *comboBar = dockTabComboBar(tabBar);
+    if (!comboBar && compactDockTabGroups.isEmpty()) {
+        return;
+    }
+
+    const auto group = dockTabGroup(tabBar);
+    auto compactGroup = std::find_if(
+        compactDockTabGroups.begin(), compactDockTabGroups.end(), [&group](const auto &candidate) {
+            return sharesDockTabGroup(group, candidate);
+        });
+    if (compactGroup == compactDockTabGroups.end()) {
+        if (comboBar && !comboBar->isHidden()) {
+            const bool hadFocus = tabBar->hasFocus();
+            tabBar->setFocusProxy(nullptr);
+            comboBar->hide();
+            if (hadFocus && tabBar->isVisible() && tabBar->count() > 1) {
+                tabBar->setFocus(Qt::OtherFocusReason);
+            }
+        }
+        return;
+    }
+    *compactGroup |= group;
+
+    if (!comboBar) {
+        // Qt owns the dock tab bar and uses it to lay out and activate panels.
+        // Put the selector over the tab strip and retain Qt's dock layout.
+        comboBar = new QWidget(tabBar);
+        comboBar->setObjectName(QStringLiteral("dockTabComboBar"));
+        comboBar->setAutoFillBackground(true);
+        comboBar->setAttribute(Qt::WA_NoMousePropagation);
+        auto *layout = new QHBoxLayout(comboBar);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSizeConstraint(QLayout::SetNoConstraint);
+        auto *combo = new QComboBox(comboBar);
+        combo->setObjectName(QStringLiteral("dockTabComboBox"));
+        combo->setAccessibleName(tr("Dock panels"));
+        combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+        combo->setMinimumWidth(1);
+        layout->addWidget(combo);
+        connect(combo, qOverload<int>(&QComboBox::activated), this, [tabBar, combo](int index) {
+            const QVariant dockId = combo->itemData(index);
+            for (int i = 0; i < tabBar->count(); ++i) {
+                if (tabBar->tabData(i) == dockId) {
+                    tabBar->setCurrentIndex(i);
+                    break;
+                }
+            }
+        });
+        connect(tabBar, &QTabBar::currentChanged, combo, [combo, tabBar](int index) {
+            combo->setCurrentIndex(combo->findData(tabBar->tabData(index)));
+        });
+        connect(tabBar, &QTabBar::tabMoved, combo, [this]() { requestUpdateTabBars(); });
+        combo->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(combo, &QWidget::customContextMenuRequested, this, [this, combo, tabBar](QPoint pos) {
+            clearDockDrag();
+            const int index = tabBar->currentIndex();
+            const QPoint globalPos = combo->mapToGlobal(pos);
+            if (mainWindow->isMobileUI() || touchTheme()) {
+                showTouchDockTabMenu(tabBar, index, globalPos);
+            } else {
+                showDockContextMenu(tabBar, dockForDockTab(tabBar, index), globalPos);
+            }
+        });
+    }
+
+    auto *combo = comboBar->findChild<QComboBox *>();
+    if ((mainWindow->isMobileUI() || touchTheme() || tabBar->findChild<TouchTabBarController *>())
+        && !combo->findChild<TouchTabBarController *>()) {
+        new TouchTabBarController(combo);
+    }
+    while (combo->count() > tabBar->count()) {
+        combo->removeItem(combo->count() - 1);
+    }
+    for (int i = 0; i < tabBar->count(); ++i) {
+        const auto id = tabBar->tabData(i);
+        const QString title = tabBar->tabText(i);
+        const auto *dock = dockForDockTab(tabBar, i);
+        const QIcon icon = dock ? dock->windowIcon() : QIcon();
+        if (i == combo->count()) {
+            combo->addItem(icon, title, id);
+        } else {
+            combo->setItemData(i, id);
+            combo->setItemText(i, title);
+            if (combo->itemIcon(i).cacheKey() != icon.cacheKey()) {
+                combo->setItemIcon(i, icon);
+            }
+        }
+    }
+    combo->setCurrentIndex(tabBar->currentIndex());
+    comboBar->setGeometry(tabBar->rect());
+    comboBar->show();
+    comboBar->raise();
+    tabBar->setFocusProxy(combo);
+}
+
+void DockManager::addDockTabModeAction(QMenu *menu, QTabBar *tabBar)
+{
+    if (!tabBar || tabBar->count() < 2) {
+        return;
+    }
+    auto *comboBar = dockTabComboBar(tabBar);
+    const bool compact = comboBar && comboBar->isVisible();
+    const QPointer<QTabBar> guardedTabs(tabBar);
+    menu->addSeparator();
+    auto *action = menu->addAction(compact ? tr("Show as tabs") : tr("Show as combo box"));
+    connect(action, &QAction::triggered, this, [this, guardedTabs, compact]() {
+        QTimer::singleShot(0, this, [this, guardedTabs, compact]() {
+            if (!isMainDockTabBar(guardedTabs) || guardedTabs->count() < 2) {
+                return;
+            }
+            const auto group = dockTabGroup(guardedTabs);
+            if (compact) {
+                compactDockTabGroups.erase(
+                    std::remove_if(
+                        compactDockTabGroups.begin(),
+                        compactDockTabGroups.end(),
+                        [&group](const auto &candidate) {
+                            return sharesDockTabGroup(group, candidate);
+                        }),
+                    compactDockTabGroups.end());
+            } else {
+                compactDockTabGroups.append(group);
+            }
+            updateDockTabBars();
+        });
+    });
+}
+
 void DockManager::updateDockTabCloseButtons(QTabBar *tabBar, int hoveredIndex)
 {
     if (!tabBar) {
@@ -832,6 +1014,10 @@ void DockManager::updateDockTabCloseButtons(QTabBar *tabBar, int hoveredIndex)
     }
 
     QToolButton *button = dockTabCloseButton(tabBar);
+    if (auto *comboBar = dockTabComboBar(tabBar); comboBar && comboBar->isVisible()) {
+        button->hide();
+        return;
+    }
 
     if (hoveredIndex == -2) {
         const QPoint cursorPos = tabBar->mapFromGlobal(QCursor::pos());
@@ -888,15 +1074,8 @@ QToolButton *DockManager::dockTabCloseButton(QTabBar *tabBar)
         return button;
     }
 
-    button = new QToolButton(tabBar);
+    button = IaitoStyle::createPanelTabCloseButton(tabBar);
     button->setObjectName(QStringLiteral("dockTabCloseButton"));
-    button->setAutoRaise(true);
-    button->setCursor(Qt::ArrowCursor);
-    button->setFocusPolicy(Qt::NoFocus);
-    button->setText(QString(QChar(0x00d7)));
-    button->setStyleSheet(QStringLiteral(
-        "QToolButton { border: 0px; background: transparent; padding: 0px; }"
-        "QToolButton:hover { background: palette(midlight); }"));
     button->setToolTip(tr("Close panel"));
     button->hide();
     connect(button, &QToolButton::clicked, this, [this, button]() {
@@ -945,9 +1124,13 @@ bool DockManager::showTouchDockTabMenu(QTabBar *tabBar, int index, const QPoint 
     };
     addMove(vertical ? tr("Move up") : tr("Move left"), previous);
     addMove(vertical ? tr("Move down") : tr("Move right"), -previous);
+    addDockTabModeAction(menu, tabBar);
 
     QPointer<QTabBar> guardedTabs(tabBar);
     connect(menu, &QMenu::triggered, this, [this, dock, guardedTabs](QAction *action) {
+        if (!action->data().isValid()) {
+            return;
+        }
         const int step = action->data().toInt();
         // Qt can rebuild its tab bar when a panel is hidden. Wait for the popup to close.
         QTimer::singleShot(0, this, [this, dock, guardedTabs, step]() {
@@ -1006,11 +1189,15 @@ void DockManager::showDockContextMenu(QWidget *parent, IaitoDockWidget *dock, co
     addAction(tr("Place below"), int(DockDropKind::SplitBottom), canPlace);
     addAction(tr("Place left"), int(DockDropKind::SplitLeft), canPlace);
     addAction(tr("Place up"), int(DockDropKind::SplitTop), canPlace);
+    addDockTabModeAction(menu, qobject_cast<QTabBar *>(parent));
 
     QPointer<QMenu> guardedMenu(menu);
     QPointer<IaitoDockWidget> guardedDock(dock);
     connect(
         menu, &QMenu::triggered, this, [this, guardedMenu, guardedDock, globalPos](QAction *action) {
+            if (!action->data().isValid()) {
+                return;
+            }
             const int command = action->data().toInt();
             if (guardedMenu) {
                 guardedMenu->close();
@@ -1827,6 +2014,13 @@ bool DockManager::toggleCurrentPanelMaximized()
     return true;
 }
 
+bool DockManager::maximizedPanelVisibilityChanged(const IaitoDockWidget *dock) const
+{
+    return !maximizedLayoutState.isEmpty()
+           && (dock == maximizedDock.data() ? dock->isHidden()
+                                            : !dock->isHidden() && !dock->isFloating());
+}
+
 void DockManager::restoreMaximizedPanel()
 {
     if (maximizedLayoutState.isEmpty()) {
@@ -1836,6 +2030,14 @@ void DockManager::restoreMaximizedPanel()
     const QByteArray state = maximizedLayoutState;
     const QPointer<IaitoDockWidget> dock = maximizedDock;
     const QPointer<QWidget> focus = maximizedFocusWidget;
+    const bool closedMaximizedDock = dock && dock->isHidden();
+    QList<QPointer<IaitoDockWidget>> openedDocks;
+    for (auto *other : dockWidgets) {
+        if (other != dock && maximizedPanelVisibilityChanged(other)) {
+            openedDocks.append(other);
+        }
+    }
+
     maximizedLayoutState.clear();
     maximizedDock.clear();
     maximizedFocusWidget.clear();
@@ -1846,12 +2048,22 @@ void DockManager::restoreMaximizedPanel()
     mainWindow->setAnimated(false);
     backend->restoreState(state);
     mainWindow->setAnimated(wasAnimated);
-    if (dock && !dock->isHidden()) {
-        dock->raiseMemoryWidget();
-        if (focus) {
-            focus->setFocus(Qt::ShortcutFocusReason);
+    if (dock) {
+        if (closedMaximizedDock) {
+            dock->hide();
+        } else if (!dock->isHidden()) {
+            dock->raiseMemoryWidget();
+            if (focus) {
+                focus->setFocus(Qt::ShortcutFocusReason);
+            }
+            setActiveDock(dock);
         }
-        setActiveDock(dock);
+    }
+    for (const auto &opened : openedDocks) {
+        if (opened) {
+            opened->show();
+            opened->raise();
+        }
     }
     requestUpdateTabBars();
 }
@@ -2010,9 +2222,13 @@ DockDropPlan DockManager::computeDropPlan(const QPoint &globalPos) const
         for (QWidget *w = mainWindow->childAt(mainLocal); w; w = w->parentWidget()) {
             if (auto *tabBar = qobject_cast<QTabBar *>(w)) {
                 if (isMainDockTabBar(tabBar)) {
-                    int index = tabBar->tabAt(tabBar->mapFromGlobal(globalPos));
-                    if (index < 0) {
-                        index = tabBar->currentIndex();
+                    int index = tabBar->currentIndex();
+                    auto *comboBar = dockTabComboBar(tabBar);
+                    if (!(comboBar && comboBar->isVisible())) {
+                        const int hovered = tabBar->tabAt(tabBar->mapFromGlobal(globalPos));
+                        if (hovered >= 0) {
+                            index = hovered;
+                        }
                     }
                     currentTabDock = dockForDockTab(tabBar, tabBar->currentIndex());
                     hoverDock = dockForDockTab(tabBar, index);
@@ -2361,10 +2577,11 @@ bool DockManager::handleEvent(QObject *watched, QEvent *event)
             auto *mouseEvent = static_cast<QMouseEvent *>(event);
             const int index = tabBar->tabAt(mouseEventLocalPos(mouseEvent));
             updateDockTabCloseButtons(tabBar, index);
-            if (mouseEvent->button() == Qt::RightButton && index >= 0) {
+            if (mouseEvent->button() == Qt::RightButton) {
                 clearDockDrag();
+                const int menuIndex = index >= 0 ? index : tabBar->currentIndex();
                 showDockContextMenu(
-                    tabBar, dockForDockTab(tabBar, index), mouseEventGlobalPos(mouseEvent));
+                    tabBar, dockForDockTab(tabBar, menuIndex), mouseEventGlobalPos(mouseEvent));
                 return true;
             }
             if (mouseEvent->button() == Qt::LeftButton && index >= 0) {

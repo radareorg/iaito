@@ -1,12 +1,19 @@
 #include "common/Configuration.h"
+#include "common/theme/TouchTabBarController.h"
 #include "core/DockManager.h"
 #include "core/MainWindow.h"
 #include "widgets/IaitoDockWidget.h"
 
+#include <QAction>
 #include <QApplication>
+#include <QComboBox>
+#include <QContextMenuEvent>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPlainTextEdit>
 #include <QSettings>
+#include <QSignalSpy>
+#include <QStyleHints>
 #include <QTabBar>
 #include <QTemporaryDir>
 #include <QTest>
@@ -82,6 +89,57 @@ private slots:
         auto *disassembly = main.findChild<IaitoDockWidget *>("Disassembly");
         QVERIFY(disassembly);
         QVERIFY(disassembly->height() > 400);
+    }
+
+    void forensicsStaysOutOfTheDefaultLayout()
+    {
+        MainWindow main;
+        QVERIFY(QMetaObject::invokeMethod(&main, "on_actionDefault_triggered"));
+        main.show();
+        auto *forensics = main.findChild<IaitoDockWidget *>("ForensicsWidget");
+        QVERIFY(forensics && forensics->isHidden());
+        forensics->toggleViewAction()->trigger();
+        QTRY_VERIFY(forensics->isVisibleToUser());
+        main.saveSettings();
+        main.hide();
+
+        MainWindow reopened;
+        reopened.readSettings();
+        reopened.finalizeOpen();
+        QTRY_VERIFY(reopened.isUiReady());
+        auto *restored = reopened.findChild<IaitoDockWidget *>("ForensicsWidget");
+        QVERIFY(restored && restored->isHidden());
+        restored->toggleViewAction()->trigger();
+        QTRY_VERIFY(restored->isVisibleToUser());
+    }
+
+    void defaultSidebarRestoresFunctionsTab()
+    {
+        {
+            MainWindow main;
+            QVERIFY(QMetaObject::invokeMethod(&main, "on_actionDefault_triggered"));
+            main.show();
+            auto *functions = main.findChild<IaitoDockWidget *>("FunctionsWidget");
+            QVERIFY(functions);
+            QTRY_VERIFY(functions->isVisibleToUser());
+            functions->hide();
+            main.saveSettings();
+        }
+
+        MainWindow reopened;
+        reopened.finalizeOpen();
+        QTRY_VERIFY(reopened.isUiReady());
+        auto *functions = reopened.findChild<IaitoDockWidget *>("FunctionsWidget");
+        QVERIFY(functions);
+        QCOMPARE(reopened.dockWidgetArea(functions), Qt::LeftDockWidgetArea);
+        const auto tabs = reopened.tabifiedDockWidgets(functions);
+        for (const char *name : {"SymbolsWidget", "ImportsWidget", "ExportsWidget"}) {
+            auto *dock = reopened.findChild<IaitoDockWidget *>(name);
+            QVERIFY(dock);
+            QVERIFY(tabs.contains(dock));
+            QVERIFY(!dock->isHidden());
+        }
+        QTRY_VERIFY(functions->isVisibleToUser());
     }
 
     void explicitPanelContentMinimumIsPreserved()
@@ -163,14 +221,22 @@ private slots:
         QCOMPARE(QApplication::focusWidget(), target->widget());
     }
 
+    void closingExpandedPanelRestoresOthers_data()
+    {
+        QTest::addColumn<bool>("transient");
+        QTest::newRow("persistent") << false;
+        QTest::newRow("transient") << true;
+    }
+
     void closingExpandedPanelRestoresOthers()
     {
+        QFETCH(bool, transient);
         MainWindow main;
         hideBuiltinPanels(main);
         auto *target = addPanel(main, "target");
         auto *side = addPanel(main, "side");
         main.splitDockWidget(target, side, Qt::Horizontal);
-        target->setTransient(true);
+        target->setTransient(transient);
         main.show();
         QVERIFY(QTest::qWaitForWindowExposed(&main));
         target->widget()->setFocus();
@@ -181,7 +247,44 @@ private slots:
         target->close();
         QTRY_VERIFY(!side->isHidden());
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-        QVERIFY(!guardedTarget);
+        if (transient) {
+            QVERIFY(!guardedTarget);
+        } else {
+            QVERIFY(guardedTarget && guardedTarget->isHidden());
+        }
+    }
+
+    void floatingChangeRestoresLayout_data()
+    {
+        QTest::addColumn<bool>("redock");
+        QTest::newRow("float-maximized") << false;
+        QTest::newRow("redock-other") << true;
+    }
+
+    void floatingChangeRestoresLayout()
+    {
+        QFETCH(bool, redock);
+        MainWindow main;
+        hideBuiltinPanels(main);
+        auto *target = addPanel(main, "target");
+        auto *side = addPanel(main, "side");
+        auto *floating = addPanel(main, "floating");
+        main.splitDockWidget(target, side, Qt::Horizontal);
+        floating->setAttribute(Qt::WA_ShowWithoutActivating);
+        floating->setFloating(true);
+        main.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&main));
+        main.activateWindow();
+        target->widget()->setFocus();
+        QTRY_COMPARE(QApplication::focusWidget(), target->widget());
+        auto *manager = main.findChild<DockManager *>();
+        QVERIFY(manager && manager->toggleCurrentPanelMaximized());
+        QVERIFY(side->isHidden());
+
+        auto *changed = redock ? floating : target;
+        changed->setFloating(!redock);
+        QTRY_VERIFY(!side->isHidden());
+        QCOMPARE(changed->isFloating(), !redock);
     }
 
     void openingAnotherPanelRestoresLayout()
@@ -190,18 +293,29 @@ private slots:
         hideBuiltinPanels(main);
         auto *target = addPanel(main, "target");
         auto *side = addPanel(main, "side");
+        auto *lower = addPanel(main, "lower");
         auto *hidden = addPanel(main, "hidden");
         main.splitDockWidget(target, side, Qt::Horizontal);
-        hidden->hide();
+        main.splitDockWidget(side, lower, Qt::Vertical);
+        main.tabifyDockWidget(side, hidden);
         main.show();
         QVERIFY(QTest::qWaitForWindowExposed(&main));
-        target->widget()->setFocus();
-        QTRY_COMPARE(QApplication::focusWidget(), target->widget());
-        QTest::keyClick(target->widget(), Qt::Key_Return, panelModifier);
+        side->raise();
+        QTRY_VERIFY(hidden->visibleRegion().isEmpty());
+        hidden->hide();
+        QCoreApplication::processEvents();
+        QTest::mouseClick(target->widget(), Qt::LeftButton);
+        auto *manager = main.findChild<DockManager *>();
+        QVERIFY(manager);
+        QVERIFY(manager->toggleCurrentPanelMaximized());
         QTRY_VERIFY(side->isHidden());
-        hidden->show();
+
+        hidden->toggleViewAction()->trigger();
+        QVERIFY(side->isHidden());
         QTRY_VERIFY(!side->isHidden());
+        QVERIFY(!lower->isHidden());
         QVERIFY(!hidden->isHidden());
+        QTRY_VERIFY(!hidden->visibleRegion().isEmpty());
         QVERIFY(target->width() < main.width());
     }
 
@@ -322,7 +436,7 @@ private slots:
         MainWindow main;
         hideBuiltinPanels(main);
         QList<IaitoDockWidget *> panels;
-        for (int i = 0; i < 5; ++i) {
+        for (int i = 0; i < 10; ++i) {
             panels.append(addPanel(main, QStringLiteral("tab-%1").arg(i + 1)));
         }
         auto *otherFirst = addPanel(main, "other-first");
@@ -344,7 +458,8 @@ private slots:
         }
 
         for (int i = 0; i < panels.size(); ++i) {
-            QTest::keyClick(QApplication::focusWidget(), Qt::Key(Qt::Key_1 + i), panelModifier);
+            const auto key = Qt::Key(Qt::Key_0 + (i + 1) % 10);
+            QTest::keyClick(QApplication::focusWidget(), key, panelModifier);
             auto *selected = panels.at(i);
             QTRY_VERIFY(!selected->visibleRegion().isEmpty());
             QVERIFY(
@@ -373,6 +488,27 @@ private slots:
         QTest::keyClick(QApplication::focusWidget(), Qt::Key_2, panelModifier);
         QTRY_VERIFY(!otherSelected->visibleRegion().isEmpty());
         QVERIFY(!panels.last()->visibleRegion().isEmpty());
+    }
+
+    void resetZoomShortcut()
+    {
+        MainWindow main;
+        hideBuiltinPanels(main);
+        auto *panel = addPanel(main, "panel");
+        main.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&main));
+        panel->widget()->setFocus();
+        QTRY_COMPARE(QApplication::focusWidget(), panel->widget());
+        auto *resetZoom = main.findChild<QAction *>("actionZoomReset");
+        QVERIFY(resetZoom);
+        QSignalSpy triggered(resetZoom, &QAction::triggered);
+#ifdef Q_OS_MACOS
+        const auto modifiers = Qt::ControlModifier | Qt::AltModifier;
+#else
+        const auto modifiers = Qt::ControlModifier;
+#endif
+        QTest::keyClick(panel->widget(), Qt::Key_0, modifiers);
+        QCOMPARE(triggered.count(), 1);
     }
 
     void numberedShortcutsFollowVisibleTabOrder()
@@ -535,6 +671,106 @@ private slots:
             QVERIFY(!rightSelected->visibleRegion().isEmpty());
             QVERIFY(rightFirst->visibleRegion().isEmpty());
         }
+    }
+
+    void dockTabGroupsCanUseComboBoxes_data()
+    {
+        QTest::addColumn<bool>("touch");
+        QTest::newRow("right-click") << false;
+        QTest::newRow("press-and-hold") << true;
+    }
+
+    void dockTabGroupsCanUseComboBoxes()
+    {
+        QFETCH(bool, touch);
+        MainWindow main;
+        hideBuiltinPanels(main);
+        auto *first = addPanel(main, "First dock");
+        auto *second = addPanel(main, "Second dock");
+        auto *third = addPanel(main, "Third dock");
+        auto *other = addPanel(main, "Other dock");
+        auto *otherTab = addPanel(main, "Other tab");
+        main.tabifyDockWidget(first, second);
+        main.tabifyDockWidget(first, third);
+        main.tabifyDockWidget(other, otherTab);
+        main.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&main));
+        third->raiseMemoryWidget();
+
+        auto findAction = [](const QString &text) -> QAction * {
+            auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            if (menu) {
+                for (auto *action : menu->actions()) {
+                    if (action->text() == text) {
+                        return action;
+                    }
+                }
+            }
+            return nullptr;
+        };
+        auto triggerMenuAction = [](QAction *action) {
+            auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            QTest::mouseClick(
+                menu, Qt::LeftButton, Qt::NoModifier, menu->actionGeometry(action).center());
+        };
+        auto findBar = [&main](const QString &firstTitle) -> QTabBar * {
+            for (auto *bar : main.findChildren<QTabBar *>()) {
+                if (bar->isVisible() && bar->tabText(0) == firstTitle) {
+                    return bar;
+                }
+            }
+            return nullptr;
+        };
+        auto *bar = findBar(first->windowTitle());
+        QVERIFY(bar);
+        QVERIFY(findBar(other->windowTitle()));
+        if (touch) {
+            new TouchTabBarController(bar);
+        }
+        QTest::mouseClick(bar, Qt::RightButton, Qt::NoModifier, bar->tabRect(0).center());
+        QTRY_VERIFY(findAction("Show as combo box"));
+        triggerMenuAction(findAction("Show as combo box"));
+
+        QTRY_VERIFY(main.findChild<QComboBox *>("dockTabComboBox"));
+        auto *combo = main.findChild<QComboBox *>("dockTabComboBox");
+        QVERIFY(combo->isVisible());
+        QCOMPARE(combo->width(), bar->width());
+        const int initialWidth = bar->width();
+        main.resize(main.width() + 100, main.height());
+        QTRY_VERIFY(bar->width() != initialWidth);
+        QTRY_COMPARE(combo->width(), bar->width());
+        QCOMPARE(main.findChildren<QComboBox *>("dockTabComboBox").size(), 1);
+        QCOMPARE(combo->count(), 3);
+        QCOMPARE(combo->currentText(), third->windowTitle());
+        const QPoint pos = combo->rect().center();
+        QCOMPARE(main.childAt(combo->mapTo(&main, pos)), combo);
+        combo->setFocus();
+        QTest::keyClick(combo, Qt::Key_Home);
+        QTRY_COMPARE(combo->currentText(), first->windowTitle());
+        QTRY_VERIFY(!first->visibleRegion().isEmpty());
+
+        second->raiseMemoryWidget();
+        QTRY_COMPARE(combo->currentText(), second->windowTitle());
+        third->hide();
+        QTRY_COMPARE(combo->count(), 2);
+        third->show();
+        QTRY_COMPARE(combo->count(), 3);
+
+        const QString activeTitle = combo->currentText();
+        if (touch) {
+            auto *device = QTest::createTouchDevice();
+            QTest::touchEvent(combo, device).press(0, pos, combo);
+            QTest::qWait(QApplication::styleHints()->mousePressAndHoldInterval() + 50);
+            QTest::touchEvent(combo, device).release(0, pos, combo);
+        } else {
+            QContextMenuEvent context(QContextMenuEvent::Mouse, pos, combo->mapToGlobal(pos));
+            QApplication::sendEvent(combo, &context);
+        }
+        QTRY_VERIFY(findAction("Show as tabs"));
+        triggerMenuAction(findAction("Show as tabs"));
+        QTRY_VERIFY(!combo->isVisible());
+        QCOMPARE(bar->tabText(bar->currentIndex()), activeTitle);
+        QVERIFY(findBar(other->windowTitle()));
     }
 };
 

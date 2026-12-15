@@ -22,6 +22,10 @@ public:
         QWidget *parent, MainWindow *mainWindow, ViewType viewType = ViewType::Disassembly);
     ~DisassemblyContextMenu();
 
+    void addNavigationAction(QAction *action);
+    QMenu *analysisOptionsMenu() const { return analysisMenu; }
+    QMenu *viewOptionsMenu() const { return representationMenu; }
+
     // The graph view shares this menu and uses F for branch navigation.
     void registerFlagShortcut();
 
@@ -146,7 +150,6 @@ private:
     RVA offset;
     RVA selectionStart;
     int selectionByteCount;
-    bool canCopy;
     QString curHighlightedWord; // The current highlighted word
     MainWindow *mainWindow;
     ViewType viewType;
@@ -156,7 +159,6 @@ private:
 
     QMenu *analysisMenu = nullptr;
     QMenu *copyMenu = nullptr;
-    QMenu *flagMenu = nullptr;
     QMenu *representationMenu = nullptr;
 
     QMenu *editMenu;
@@ -166,7 +168,6 @@ private:
     QAction actionEditBytes;
 
     QAction actionCopy;
-    QAction *copySeparator;
     QAction actionCopyAddr;
     QAction actionCopyInstruction;
     QAction actionCopyInstructionBytes;
@@ -186,10 +187,8 @@ private:
     QAction actionEditFunction;
     QAction actionRename;
     QAction actionFlag;
-    QAction actionAddFlagAtRef;
-    QAction actionEditFlagAtRef;
+    QAction actionFlagAtRef;
     RVA flagRefAddr = 0;
-    bool hasFlagRefAddr = false;
     QAction actionSetFunctionVarTypes;
     QAction actionXRefs;
     QAction actionXRefsForVariables;
@@ -252,7 +251,6 @@ private:
     QAction actionToggleFcnLines;
     QAction actionToggleXRefs;
     QAction actionToggleVarSummary;
-    QList<QAction *> showTargetMenuActions;
     QMenu *pluginMenu = nullptr;
     QAction *pluginActionMenuAction = nullptr;
 

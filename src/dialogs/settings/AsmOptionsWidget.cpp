@@ -72,6 +72,7 @@ AsmOptionsWidget::AsmOptionsWidget(SettingsDialog *dialog)
            {ui->xrefCheckBox, "asm.xrefs"},
            {ui->jumpLinesCheckBox, "asm.lines"},
            {ui->bblineCheckBox, "asm.lines.bb"},
+           {ui->switchCheckBox, "asm.switch"},
            {ui->lbytesCheckBox, "asm.lbytes"},
            {ui->bytespaceCheckBox, "asm.bytes.space"},
            {ui->bytesCheckBox, "asm.bytes"},

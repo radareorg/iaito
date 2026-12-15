@@ -20,6 +20,7 @@ class DecompilerWidget;
 class QTextEdit;
 class QSyntaxHighlighter;
 class QTextCursor;
+class QContextMenuEvent;
 class DecompilerContextMenu;
 struct DecompiledCodeTextLine;
 
@@ -34,7 +35,6 @@ public:
     ~DecompilerWidget();
     static QString getWidgetType();
 public slots:
-    void showDecompilerContextMenu(const QPoint &pt);
     void highlightPC();
     void setAddressColumnVisible(bool visible);
     bool isAddressColumnVisible() const { return showAddressColumn; }
@@ -97,6 +97,8 @@ private:
     QHash<RVA, QString> disassemblyCache;
     QHash<QString, RVA> symbolTargets;
     QHash<RVA, QList<XrefDescription>> outgoingXRefsCache;
+    QList<QTextEdit::ExtraSelection> findMatches;
+    int currentFindMatch = -1;
     bool symbolTargetsReady = false;
     QTextCursor hoveredToken;
     QPoint tokenPressPosition;
@@ -104,17 +106,14 @@ private:
     bool followedTokenOnClick = false;
 
     ut64 currentOffset = UT64_MAX;
-    /**
-     * True if the selected decompiler is currently running a decompilation for
-     * this widget. Once the decompilation is over, this should be set to false.
-     */
-    bool decompilerBusy;
+    bool decompilationPending = false;
 
     bool seekFromCursor;
     int scrollerHorizontal;
     int scrollerVertical;
     RVA previousFunctionAddr;
     RVA decompiledFunctionAddr;
+    RVA displayedFunctionAddr = RVA_INVALID;
     RVA approvedDecompilationFunctionAddr = RVA_INVALID;
     std::unique_ptr<RCodeMeta, void (*)(RCodeMeta *)> sourceCode;
     std::unique_ptr<RCodeMeta, void (*)(RCodeMeta *)> code;
@@ -178,6 +177,11 @@ private:
      */
     void updateSelection();
     void setDecompilerSelections(QList<QTextEdit::ExtraSelection> selections);
+    void showFindBar();
+    void closeFindBar();
+    void updateFindMatches(bool jump);
+    void stepFindMatch(bool backward);
+    void showFindMatch();
     void setHoveredToken(const QTextCursor &cursor);
     void updateDecompilerHover(const QPoint &pos, Qt::MouseButtons buttons);
     void refreshDecompilerHover();
@@ -197,7 +201,8 @@ private:
      * @param connectPositionChange
      */
     void connectCursorPositionChanged(bool connectPositionChange);
-    RVA updateCursorContext();
+    RVA updateCursorContext(const QTextCursor &cursor, bool resolveToken = true);
+    void showDecompilerContextMenu(const QContextMenuEvent &event);
     /**
      * @brief Find the current global offset in sync and update cursor
      * to the position specified by this offset (found using positionForOffset()
@@ -256,12 +261,10 @@ private:
      * the value of the variables 'RVA firstOffsetInLine' and 'QVector<RVA>
      * availableBreakpoints' in the context menu.
      *
-     * @param codeDecompiled - A reference to the RCodeMeta for the function
-     * that is decompiled.
      * @param startPos - Position of the start of the range(inclusive).
-     * @param endPos - Position of the end of the range(inclusive).
+     * @param endPos - Position of the end of the range(exclusive).
      */
-    void gatherBreakpointInfo(RCodeMeta &codeDecompiled, size_t startPos, size_t endPos);
+    void gatherBreakpointInfo(size_t startPos, size_t endPos);
     /**
      * @brief Finds the offset that's closest to the specified position in the
      * decompiled code.
@@ -294,15 +297,12 @@ private:
      * @brief Set information about the breakpoints on the line in the context
      * menu
      */
-    void setInfoForBreakpoints();
+    void setInfoForBreakpoints(const QTextCursor &cursor);
     /**
-     * @brief Find the context-related annotation covering the specified
-     * position. If found, set the variable annotationHere in the decompiler
-     * context menu.
-     *
-     * @param pos Position of cursor in the decompiled code.
+     * @brief Set the decompiler menu's token from the annotation or analysis
+     * symbol at the cursor.
      */
-    void setAnnotationsAtCursor(size_t pos);
+    void setTokenAtCursor(const QTextCursor &cursor, RVA offset);
     /**
      * @brief Checks if the specified address is a part of the decompiled
      * function.
@@ -313,7 +313,7 @@ private:
      */
     bool addressInRange(RVA addr);
 
-    void setCode(RCodeMeta *code);
+    void setCode(RCodeMeta *code, RVA functionAddress = RVA_INVALID);
     void updateDisplayedCode(bool preserveFolds = true);
 
     void setHighlighter(bool codeMetaHighlighter);

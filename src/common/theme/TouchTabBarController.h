@@ -2,22 +2,26 @@
 #define TOUCHTABBARCONTROLLER_H
 
 #include <QObject>
+#include <QPointF>
 #include <QPointer>
-#include <QTabBar>
 #include <QTimer>
+
+class QWidget;
 
 class TouchTabBarController : public QObject
 {
     Q_OBJECT
 public:
-    explicit TouchTabBarController(QTabBar *tabs);
+    explicit TouchTabBarController(QWidget *selector);
     ~TouchTabBarController() override;
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
-    QPointer<QTabBar> tabs;
+    void showContextMenu();
+
+    QPointer<QWidget> selector;
     QTimer holdTimer;
     QPointF start;
     qreal lastStep = 0;

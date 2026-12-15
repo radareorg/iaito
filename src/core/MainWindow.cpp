@@ -4,7 +4,9 @@
 
 // Common Headers
 #include "IaitoApplication.h"
+#include "common/BinaryPatchTask.h"
 #include "common/BugReporting.h"
+#include "common/FilePaths.h"
 #include "common/Helpers.h"
 #include "common/ProgressIndicator.h"
 #include "common/RunScriptTask.h"
@@ -40,6 +42,7 @@
 // Widgets Headers
 #include "widgets/BacktraceWidget.h"
 #include "widgets/BinariesWidget.h"
+#include "widgets/BinaryComparisonWidget.h"
 #include "widgets/BreakpointWidget.h"
 #include "widgets/CalculatorWidget.h"
 #include "widgets/CallGraph.h"
@@ -59,6 +62,7 @@
 #include "widgets/FilesWidget.h"
 #include "widgets/FilesystemWidget.h"
 #include "widgets/FlagsWidget.h"
+#include "widgets/ForensicsWidget.h"
 #include "widgets/FunctionsWidget.h"
 #include "widgets/GlobalVariablesWidget.h"
 #include "widgets/GraphView.h"
@@ -1049,6 +1053,9 @@ MainWindow::~MainWindow() {}
 void MainWindow::initUI()
 {
     ui->setupUi(this);
+#if !QT_CONFIG(process) || defined(Q_OS_IOS) || defined(Q_OS_ANDROID)
+    ui->actionApplyBinaryPatch->setVisible(false);
+#endif
 #if !QT_CONFIG(process)
     ui->actionR2pm->setVisible(false);
     ui->actionPackageManagerPrefs->setVisible(false);
@@ -1203,7 +1210,9 @@ void MainWindow::initUI()
     QShortcut *close_tab_shortcut
         = ShortcutMgr()->registerShortcut("global.closeTab", this, Qt::ApplicationShortcut);
     connect(close_tab_shortcut, &QShortcut::activated, this, [this]() {
-        if (m_dockManager) {
+        if (r2aiDock && r2aiDock->hasConversationFocus()) {
+            r2aiDock->closeCurrentConversation();
+        } else if (m_dockManager) {
             m_dockManager->closeCurrentTab();
         }
     });
@@ -1216,12 +1225,16 @@ void MainWindow::initUI()
         m_dockManager->toggleCurrentPanelMaximized();
     });
 
-    for (int index = 0; index < 5; ++index) {
+    for (int index = 0; index < 10; ++index) {
         auto *shortcut = ShortcutMgr()->registerShortcut(
             QStringLiteral("global.selectPanelTab%1").arg(index + 1), this);
         shortcut->setAutoRepeat(false);
         connect(shortcut, &QShortcut::activated, m_dockManager, [this, index]() {
-            m_dockManager->selectCurrentPanelTab(index);
+            if (r2aiDock && r2aiDock->hasConversationFocus()) {
+                r2aiDock->selectConversation(index);
+            } else {
+                m_dockManager->selectCurrentPanelTab(index);
+            }
         });
     }
 
@@ -1307,10 +1320,13 @@ void MainWindow::initUI()
     for (auto &plugin : plugins) {
         plugin->setupInterface(this);
     }
-    // r2ai is a user-facing tool, not an analysis plugin command.
     {
-        R2AIWidget *r2aiDock = new R2AIWidget(this);
+        r2aiDock = new R2AIWidget(this);
         addWidget(r2aiDock);
+        auto *askAi = new QAction(tr("Ask AI…"), this);
+        ShortcutMgr()->bindAction("global.askAi", askAi);
+        connect(askAi, &QAction::triggered, this, [this]() { focusAiPrompt(); });
+        ui->menuTools->insertAction(ui->actionStart_Web_Server, askAi);
         ui->menuTools->insertAction(ui->actionStart_Web_Server, r2aiDock->toggleViewAction());
         addDockWidget(Qt::DockWidgetArea::TopDockWidgetArea, r2aiDock);
         m_dockManager->addPluginDock(r2aiDock);
@@ -2028,11 +2044,39 @@ void MainWindow::initDocks()
            breakpointDock = new BreakpointWidget(this),
            registerRefsDock = new RegisterRefsWidget(this)};
 
+    forensicsDock = new ForensicsWidget(this);
     QList<IaitoDockWidget *> ioDocks
         = {filesDock = new FilesWidget(this),
            binariesDock = new BinariesWidget(this),
            filesystemDock = new FilesystemWidget(this),
+           forensicsDock,
            mapsDock = new MapsWidget(this)};
+    auto *openEvidence = new QAction(tr("Add Image to Forensics…"), this);
+    ui->menuFile->insertAction(ui->actionManageAddressSpace, openEvidence);
+    connect(openEvidence, &QAction::triggered, forensicsDock, [this]() {
+        forensicsDock->show();
+        forensicsDock->raise();
+        forensicsDock->openImage();
+    });
+    connect(forensicsDock, &ForensicsWidget::sessionHexdumpRequested, this, [this]() {
+        showMemoryWidget(MemoryWidgetType::Hexdump);
+    });
+#if QT_CONFIG(process) && !defined(Q_OS_IOS) && !defined(Q_OS_ANDROID)
+    comparisonDock = new BinaryComparisonWidget(this);
+    addWidget(comparisonDock);
+    auto *compareBinaries = new QAction(tr("Compare Binary…"), this);
+    auto *compareImages = new QAction(tr("Compare Disk Images…"), this);
+    compareBinaries->setObjectName("compareBinaryAction");
+    compareImages->setObjectName("compareDiskImagesAction");
+    ui->menuFile->insertAction(ui->actionManageAddressSpace, compareBinaries);
+    ui->menuFile->insertAction(ui->actionManageAddressSpace, compareImages);
+    connect(compareBinaries, &QAction::triggered, comparisonDock, [this] {
+        comparisonDock->openComparison(false);
+    });
+    connect(compareImages, &QAction::triggered, comparisonDock, [this] {
+        comparisonDock->openComparison(true);
+    });
+#endif
     QList<IaitoDockWidget *> infoDocks = {
         classesDock = new ClassesWidget(this),
         entrypointDock = new EntrypointWidget(this),
@@ -2643,7 +2687,7 @@ void MainWindow::finalizeOpen()
     }
 
     Config()->adjustColorThemeDarkness();
-    setViewLayout(getViewLayout(core->currentlyDebugging ? LAYOUT_DEBUG : LAYOUT_DEFAULT));
+    setViewLayout(core->currentlyDebugging ? LAYOUT_DEBUG : LAYOUT_DEFAULT);
 
     // Raise the preferred left and memory views now and again after Qt's deferred layout
     // pass: restoreState() re-applies the saved active tabs on the next event loop turn,
@@ -3017,6 +3061,14 @@ void MainWindow::restoreDocks()
     tabifyDockWidget(dashboardDock, zoomDock);
     tabifyDockWidget(dashboardDock, dataAnalysisDock);
     dataAnalysisDock->hide();
+    tabifyDockWidget(dashboardDock, forensicsDock);
+    forensicsDock->hide();
+#if QT_CONFIG(process)
+    if (comparisonDock) {
+        tabifyDockWidget(dashboardDock, comparisonDock);
+        comparisonDock->hide();
+    }
+#endif
     for (const auto &it : m_dockManager->docks()) {
         // Check whether or not current widgets is graph, hexdump or disasm
         if (isExtraMemoryWidget(it)) {
@@ -3088,6 +3140,13 @@ void MainWindow::showMemoryWidget()
         }
     }
     showMemoryWidget(MemoryWidgetType::Disassembly);
+}
+
+void MainWindow::focusAiPrompt(RVA address)
+{
+    if (r2aiDock) {
+        r2aiDock->focusPrompt(address);
+    }
 }
 
 void MainWindow::showMemoryWidget(MemoryWidgetType type)
@@ -3410,9 +3469,7 @@ void MainWindow::updateLayoutsMenu()
             continue;
         }
         auto action = new QAction(it.key(), ui->menuLayouts);
-        connect(action, &QAction::triggered, this, [this, name]() {
-            setViewLayout(getViewLayout(name));
-        });
+        connect(action, &QAction::triggered, this, [this, name]() { setViewLayout(name); });
         ui->menuLayouts->addAction(action);
     }
     fillTopLevelMenuIconGaps();
@@ -3798,17 +3855,9 @@ IaitoLayout MainWindow::getViewLayout()
     return layout;
 }
 
-IaitoLayout MainWindow::getViewLayout(const QString &name)
+void MainWindow::setViewLayout(const QString &name)
 {
-    auto it = layouts.find(name);
-    if (it != layouts.end()) {
-        return *it;
-    }
-    return {};
-}
-
-void MainWindow::setViewLayout(const IaitoLayout &layout)
-{
+    const auto layout = layouts.value(name);
     m_dockManager->restoreMaximizedPanel();
     bool isDefault = layout.state.isEmpty() || layout.geometry.isEmpty();
     bool isDebug = Core()->currentlyDebugging;
@@ -3877,16 +3926,25 @@ void MainWindow::setViewLayout(const IaitoLayout &layout)
                           // other
         }
         for (auto dock : newDocks) {
-            // Data analysis scans are opt-in, including when upgrading a saved layout.
-            if (dock == dataAnalysisDock) {
+            if (dock == dataAnalysisDock || dock == forensicsDock) {
                 continue;
             }
+#if QT_CONFIG(process)
+            if (dock == comparisonDock) {
+                continue;
+            }
+#endif
             dockOnMainArea(dock);
             // Show any new docks by default.
             // Showing new builtin docks helps discovering features added in
             // latest release. Installing a new plugin hints that usre will
             // likely want to use it.
             dock->show();
+        }
+        // A saved layout can hide the Functions tab in the default desktop sidebar.
+        if (name == LAYOUT_DEFAULT && !mobileUI && !functionsDock->isFloating()
+            && dockWidgetArea(functionsDock) == Qt::LeftDockWidgetArea) {
+            functionsDock->show();
         }
     } else {
         if (isDebug) {
@@ -3896,6 +3954,14 @@ void MainWindow::setViewLayout(const IaitoLayout &layout)
         }
     }
 
+    if (name == LAYOUT_DEFAULT || name == LAYOUT_DEBUG) {
+        forensicsDock->hide();
+#if QT_CONFIG(process)
+        if (comparisonDock) {
+            comparisonDock->hide();
+        }
+#endif
+    }
     for (auto dock : m_dockManager->docks()) {
         dock->ignoreVisibilityStatus(false);
     }
@@ -4011,10 +4077,10 @@ void MainWindow::on_actionDefault_triggered()
     }
     if (core->currentlyDebugging) {
         layouts[LAYOUT_DEBUG] = {};
-        setViewLayout(layouts[LAYOUT_DEBUG]);
+        setViewLayout(LAYOUT_DEBUG);
     } else {
         layouts[LAYOUT_DEFAULT] = {};
-        setViewLayout(layouts[LAYOUT_DEFAULT]);
+        setViewLayout(LAYOUT_DEFAULT);
     }
 }
 
@@ -4185,7 +4251,7 @@ void MainWindow::on_actionReset_settings_triggered()
     if (ret == QMessageBox::Ok) {
         Config()->resetAll();
         readSettings();
-        setViewLayout(getViewLayout(Core()->currentlyDebugging ? LAYOUT_DEBUG : LAYOUT_DEFAULT));
+        setViewLayout(Core()->currentlyDebugging ? LAYOUT_DEBUG : LAYOUT_DEFAULT);
     }
 }
 
@@ -4579,6 +4645,77 @@ void MainWindow::on_actionImportFLIRT_triggered()
     }
 }
 
+void MainWindow::on_actionApplyBinaryPatch_triggered()
+{
+#if QT_CONFIG(process)
+    const QString tool = Iaito::findRadareTool(QStringLiteral("rapatch2"));
+    if (tool.isEmpty()) {
+        QMessageBox::warning(
+            this,
+            tr("Apply Binary Patch"),
+            tr("rapatch2 was not found. Install the radare2 command-line tools."));
+        return;
+    }
+    const QString patch = QFileDialog::getOpenFileName(
+        this,
+        tr("Select Binary Patch"),
+        Config()->getRecentFolder(),
+        tr("Binary patches (*.patch *.r2 *.r2patch);;All files (*)"),
+        nullptr,
+        QFILEDIALOG_FLAGS);
+    if (patch.isEmpty()) {
+        return;
+    }
+    const QFileInfo current(Iaito::fileNameForIO(getFilename(), QStringLiteral("file://")));
+    const QString source = QFileDialog::getOpenFileName(
+        this,
+        tr("Select Source Binary"),
+        current.isFile() ? current.absoluteFilePath() : Config()->getRecentFolder(),
+        QString(),
+        nullptr,
+        QFILEDIALOG_FLAGS);
+    if (source.isEmpty()) {
+        return;
+    }
+    const QString target = QFileDialog::getSaveFileName(
+        this,
+        tr("Save Patched Copy"),
+        source + QStringLiteral(".patched"),
+        QString(),
+        nullptr,
+        QFILEDIALOG_FLAGS);
+    if (target.isEmpty()) {
+        return;
+    }
+    const QFileInfo output(target);
+    if (output == QFileInfo(source) || output == QFileInfo(patch)) {
+        QMessageBox::warning(
+            this,
+            tr("Apply Binary Patch"),
+            tr("Choose a different output path from the source and patch files."));
+        return;
+    }
+    Config()->setRecentFolder(output.absolutePath());
+    const auto task = QSharedPointer<BinaryPatchTask>::create(tool, patch, source, target);
+    auto *progress = new AsyncTaskDialog(task, this);
+    progress->setInterruptOnClose(true);
+    progress->setAttribute(Qt::WA_DeleteOnClose);
+    connect(task.data(), &AsyncTask::finished, this, [this, job = task.toWeakRef(), target] {
+        const auto completed = job.toStrongRef();
+        if (!completed || completed->wasCancelled()) {
+            return;
+        }
+        if (completed->errorString().isEmpty()) {
+            statusBar()->showMessage(tr("Patched copy saved to %1").arg(target), 7000);
+        } else {
+            QMessageBox::warning(this, tr("Apply Binary Patch"), completed->errorString());
+        }
+    });
+    progress->show();
+    Core()->getAsyncTaskManager()->start(task);
+#endif
+}
+
 void MainWindow::on_actionImportProjectArchive_triggered()
 {
     QFileDialog dialog(this, tr("Import project archive"));
@@ -4809,11 +4946,11 @@ void MainWindow::toggleDebugView()
     MemoryWidgetType memType = getMemoryWidgetTypeToRestore();
     if (Core()->currentlyDebugging) {
         layouts[LAYOUT_DEFAULT] = getViewLayout();
-        setViewLayout(getViewLayout(LAYOUT_DEBUG));
+        setViewLayout(LAYOUT_DEBUG);
         enableDebugWidgetsMenu(true);
     } else {
         layouts[LAYOUT_DEBUG] = getViewLayout();
-        setViewLayout(getViewLayout(LAYOUT_DEFAULT));
+        setViewLayout(LAYOUT_DEFAULT);
         enableDebugWidgetsMenu(false);
     }
     showMemoryWidget(memType);

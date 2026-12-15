@@ -46,9 +46,7 @@ void CommentsDialog::setComment(const QString &comment)
 
 void CommentsDialog::addOrEditComment(RVA offset, QWidget *parent)
 {
-    QString oldComment = Core()->cmdRawAt("CC.", offset);
-    // Remove newline at the end added by cmd
-    oldComment.remove(oldComment.length() - 1, 1);
+    const QString oldComment = Core()->getCommentAt(offset);
     CommentsDialog c(parent);
 
     if (oldComment.isNull() || oldComment.isEmpty()) {

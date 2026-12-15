@@ -291,7 +291,7 @@ DisassemblyWidget::DisassemblyWidget(MainWindow *main)
     connect(exceptionBar, &ExceptionBar::seekRequested, this, [this](quint64 address) {
         seekable->seek(address);
     });
-    exceptionMenu = mCtxMenu->addMenu(tr("Exception handlers"));
+    exceptionMenu = mCtxMenu->analysisOptionsMenu()->addMenu(tr("Exception Handlers"));
     auto *containerLayout = new QHBoxLayout;
     outerLayout->addLayout(containerLayout, 1);
     containerLayout->setContentsMargins(0, 0, 0, 0);
@@ -440,8 +440,7 @@ DisassemblyWidget::DisassemblyWidget(MainWindow *main)
     // Connect copyBytes signal to slot for copying raw instruction bytes
     connect(mCtxMenu, &DisassemblyContextMenu::copyBytes, this, &DisassemblyWidget::copyBytes);
 
-    mCtxMenu->addSeparator();
-    mCtxMenu->addAction(&syncAction);
+    mCtxMenu->viewOptionsMenu()->addAction(&syncAction);
     connect(seekable, &IaitoSeekable::seekableSeekChanged, this, &DisassemblyWidget::on_seekChanged);
     connect(
         mDisasTextEdit,
@@ -455,7 +454,7 @@ DisassemblyWidget::DisassemblyWidget(MainWindow *main)
         this,
         &DisassemblyWidget::updateContextMenuState);
     mCtxMenu->registerFlagShortcut();
-    auto *followAction = new QAction(tr("Follow reference"), this);
+    auto *followAction = new QAction(tr("Go to Reference"), this);
     ShortcutMgr()->bindAction("disasm.jumpToOffset", followAction);
     followAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     followAction->setAutoRepeat(false);
@@ -467,7 +466,7 @@ DisassemblyWidget::DisassemblyWidget(MainWindow *main)
     connect(followAction, &QAction::triggered, this, [this]() {
         jumpToOffsetUnderCursor(mDisasTextEdit->textCursor());
     });
-    mCtxMenu->insertAction(mCtxMenu->actions().first(), followAction);
+    mCtxMenu->addNavigationAction(followAction);
     addActions(mCtxMenu->actions());
 
 #define ADD_ACTION(id, ctx, slot) \
@@ -706,16 +705,19 @@ void DisassemblyWidget::refreshDisasm(RVA offset)
         return;
     }
 
-    if (offset != RVA_INVALID) {
-        topOffset = offset;
-    }
-
-    if (topOffset == RVA_INVALID) {
+    const RVA address = offset == RVA_INVALID ? topOffset : offset;
+    if (address == RVA_INVALID) {
         return;
     }
 
+    int cachedIndex = cached ? indexOfLine(cachedLines, address) : -1;
+    if (offset != RVA_INVALID) {
+        // The listing already marks row boundaries, including undecodable instructions.
+        // Aligning one of those rows again can snap back to the previous valid instruction.
+        topOffset = cachedIndex >= 0 ? address : Core()->alignInstructionAddress(address);
+    }
+
     setHoveredToken({});
-    topOffset = Core()->alignInstructionAddress(topOffset);
 
     if (maxLines <= 0) {
         connectCursorPositionChanged(true);
@@ -735,13 +737,12 @@ void DisassemblyWidget::refreshDisasm(RVA offset)
     leftPanel->invalidateJumpLines();
     const QList<DisassemblyLine> oldLines = lines;
     if (cached) {
-        int index = indexOfLine(cachedLines, topOffset);
-        if (index < 0 || cachedLines.size() - index < maxLines) {
+        if (cachedIndex < 0 || cachedLines.size() - cachedIndex < maxLines) {
             // Miss while scrolling: fetch ahead so the next scrolls are free.
             cachedLines = fetchLines(topOffset, maxLines * 3);
-            index = 0;
+            cachedIndex = 0;
         }
-        lines = cachedLines.mid(index, maxLines);
+        lines = cachedLines.mid(cachedIndex, maxLines);
     } else {
         cachedLines = fetchLines(topOffset, maxLines);
         lines = cachedLines.mid(0, maxLines);
@@ -820,17 +821,8 @@ void DisassemblyWidget::decorateBlock(
 {
     QTextCursor cursor(block);
     QTextBlockFormat f;
-    // pdJ gives the preamble and the first instruction the same address. Keep
-    // the preamble tinted without making the instruction look selected.
-    static const QRegularExpression functionHeaderPattern(QStringLiteral(
-        "^[\\s\\x{2500}-\\x{257f}|/\\\\`-]*"
-        "(?:(?:0[xX][0-9a-fA-F]+|0_[0-9a-zA-Z]+|[0-9]+)\\s+)?"
-        "(?:;|//|[0-9]+:|\\((?:fcn|imp|loc)\\)|(?:args|vars)[(:]|(?:afv|rg|bp|sp):|"
-        "\\.(?:global)?import\\b)"));
-    if (Core()->functionAt(line.offset) && functionHeaderPattern.match(block.text()).hasMatch()) {
-        QColor color = ConfigColor("lineHighlight");
-        color.setAlpha(color.alpha() / 2);
-        f.setBackground(color);
+    if (line.background.isValid()) {
+        f.setBackground(line.background);
     }
     for (const auto &region : exceptionRegions) {
         if (region.contains(line.offset) || region.handler == line.offset) {
@@ -911,7 +903,8 @@ static bool sameLines(
     for (int i = 0; i < count; i++) {
         const DisassemblyLine &la = a.at(ai + i);
         const DisassemblyLine &lb = b.at(bi + i);
-        if (la.offset != lb.offset || la.arrow != lb.arrow || la.text != lb.text) {
+        if (la.offset != lb.offset || la.arrow != lb.arrow || la.text != lb.text
+            || la.background != lb.background) {
             return false;
         }
     }
@@ -1109,7 +1102,7 @@ void DisassemblyWidget::scrollLines(int count)
         listing = lines;
         index = 0;
     }
-    if (count > 0) {
+    if (count > 0 || index >= -count) {
         index += count;
     } else {
         // The short exact step back is the anchor the cached lines must contain

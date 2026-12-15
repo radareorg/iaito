@@ -1,14 +1,19 @@
 #include "common/Configuration.h"
 #include "common/TempConfig.h"
 #include "core/Iaito.h"
+#include "menus/DisassemblyContextMenu.h"
 #include "widgets/DisassemblyWidget.h"
 
 #include <QFontDatabase>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QScopeGuard>
 #include <QScreen>
 #include <QScrollBar>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QWheelEvent>
 
 class TestDisassemblyWidget : public DisassemblyWidget
 {
@@ -91,6 +96,53 @@ private slots:
         Core()->cmd("f header_flag 1 @ 0x1000");
         Core()->cmd("f interior_flag 1 @ 0x1004");
         Core()->cmd("f outside_flag 1 @ 0x1020");
+        Core()->cmd("axC 0x1000 @ 0x1100");
+    }
+
+    void immediateBaseMenuAlwaysVisible()
+    {
+        TempConfig config;
+        // Save the bit width before changing the architecture, which can reset it.
+        config.set("asm.bits", Core()->getConfig("asm.bits"))
+            .set("asm.arch", "avr")
+            .set("asm.bits", 8);
+        Core()->cmd("wx 03d002c0fdef000000100000 @ 0x800");
+
+        QWidget parent;
+        DisassemblyContextMenu menu(&parent, nullptr);
+        QMenu *baseMenu = nullptr;
+        for (auto *submenu : menu.findChildren<QMenu *>()) {
+            if (submenu->title() == QStringLiteral("Immediate Base")) {
+                baseMenu = submenu;
+                break;
+            }
+        }
+        QVERIFY(baseMenu);
+        QAction *decimal = nullptr;
+        for (auto *action : baseMenu->actions()) {
+            if (action->text() == QStringLiteral("Decimal")) {
+                decimal = action;
+                break;
+            }
+        }
+        QVERIFY(decimal);
+
+        const QStringList expected = {"rcall 2056", "rjmp 2056", "ldi r31, 253"};
+        for (int i = 0; i < expected.size(); ++i) {
+            const RVA address = 0x800 + i * 2;
+            menu.setOffset(address);
+            QVERIFY(QMetaObject::invokeMethod(&menu, "aboutToShow", Qt::DirectConnection));
+            QVERIFY(baseMenu->menuAction()->isVisible());
+            decimal->trigger();
+            const auto instruction
+                = Core()->cmdj("pdj 1 @ " + RAddressString(address)).array().at(0);
+            QCOMPARE(instruction.toObject().value("disasm").toString(), expected.at(i));
+        }
+        for (RVA address : {0x806, 0x808}) { // nop and cpse (implicit skip target)
+            menu.setOffset(address);
+            QVERIFY(QMetaObject::invokeMethod(&menu, "aboutToShow", Qt::DirectConnection));
+            QVERIFY(baseMenu->menuAction()->isVisible());
+        }
     }
 
     void functionHeaderBackground_data()
@@ -124,6 +176,8 @@ private slots:
             .set("asm.flags", true)
             .set("asm.flags.inline", false)
             .set("asm.var", true)
+            .set("asm.comments", true)
+            .set("asm.xrefs", true)
             .set("asm.lines", false)
             .set("scr.color", COLOR_MODE_16M);
 
@@ -134,14 +188,20 @@ private slots:
         QVERIFY(QTest::qWaitForWindowExposed(&widget));
         auto *edit = qobject_cast<DisassemblyTextEdit *>(widget.getTextWidget());
         QVERIFY(edit);
+        const QString savedFunctionBackground = Core()->cmd("ec*~^ec fcnbg").trimmed();
+        if (savedFunctionBackground.isEmpty()) {
+            QSKIP("radare2 does not support the fcnbg palette key");
+        }
+        const auto restoreFunctionBackground = qScopeGuard([&] { Core()->cmd(savedFunctionBackground); });
+        const QColor headerColor(QStringLiteral("#273043"));
+        Core()->cmd("ec fcnbg rgb:273043");
         const auto listing = Core()->disassembleLines(0xffc, 300);
         widget.getSeekable()->seek(0x1004);
         widget.showListing(listing, 0);
 
-        QColor headerColor = ConfigColor("lineHighlight");
-        headerColor.setAlpha(headerColor.alpha() / 2);
         const auto verifyBackgrounds = [&]() {
             bool flag = false;
+            bool xref = false;
             bool signature = false;
             bool arguments = false;
             bool instruction = false;
@@ -155,10 +215,11 @@ private slots:
                                           || text.contains("args:") || text.contains("vars:")
                                           || text.contains("rg:") || text.contains("bp:")
                                           || text.contains("sp:");
-                if (text.contains("header_flag") || text.contains("header_function")
-                    || argumentLine) {
+                const bool xrefLine = text.contains("CALL XREF from");
+                flag |= text.contains("header_flag");
+                if (xrefLine || text.contains("header_function") || argumentLine) {
                     QCOMPARE(background.color(), headerColor);
-                    flag |= text.contains("header_flag");
+                    xref |= xrefLine;
                     signature |= text.contains("header_function");
                     arguments |= argumentLine;
                 } else {
@@ -169,6 +230,7 @@ private slots:
                 }
             }
             QVERIFY(flag);
+            QVERIFY(xref);
             QVERIFY(signature);
             QVERIFY2(arguments, qPrintable(edit->toPlainText()));
             QVERIFY(instruction);
@@ -203,6 +265,12 @@ private slots:
         verifyBackgrounds();
         widget.showListing(listing, 0);
         verifyBackgrounds();
+
+        Core()->cmd("ec fcnbg none");
+        widget.rebuildListing(Core()->disassembleLines(0xffc, 300), 0);
+        const QTextCursor header = edit->document()->find("header_function");
+        QVERIFY(!header.isNull());
+        QCOMPARE(header.blockFormat().background().style(), Qt::NoBrush);
     }
 
     void scrollRepaint_data()
@@ -211,6 +279,58 @@ private slots:
         QTest::newRow("normal") << qreal(14);
         QTest::newRow("fractional") << qreal(15.5);
         QTest::newRow("large") << qreal(20);
+    }
+
+    void wheelScrollAcrossFunctionHeader()
+    {
+        constexpr RVA padding = 0x2800;
+        constexpr RVA entry = padding + 12;
+        Core()->cmd("wx 1f2003d500000000000000001f2003d5c0035fd6 @ 0x2800");
+        Core()->cmd("af+ 0x280c scroll_header");
+        Core()->cmd("afb+ 0x280c 0x280c 8");
+
+        TempConfig config;
+        config.set("asm.functions", true).set("asm.lines", false);
+        DisassemblyWidget widget(nullptr);
+        widget.getSeekable()->setSynchronization(false);
+        widget.resize(1100, 700);
+        widget.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&widget));
+        auto *edit = qobject_cast<DisassemblyTextEdit *>(widget.getTextWidget());
+        QVERIFY(edit);
+        widget.getSeekable()->seek(padding);
+        widget.getSeekable()->seek(entry);
+        QVERIFY(!widget.getLines().isEmpty());
+        QCOMPARE(widget.getLines().first().offset, padding);
+
+        const QTextCursor header = edit->document()->find("scroll_header");
+        QVERIFY(!header.isNull());
+        const QPoint point = edit->cursorRect(header).center() - QPoint(2, 0);
+        QCOMPARE(edit->cursorOnCharacter(point).block(), header.block());
+        QTest::mouseMove(edit->viewport(), point);
+
+        const auto scroll = [&](int direction) {
+            const QPoint pixels(0, direction * edit->fontMetrics().lineSpacing());
+            QWheelEvent event(
+                point,
+                edit->viewport()->mapToGlobal(point),
+                pixels,
+                QPoint(),
+                Qt::NoButton,
+                Qt::NoModifier,
+                Qt::ScrollUpdate,
+                false);
+            QApplication::sendEvent(edit->viewport(), &event);
+            return widget.getLines().first().offset;
+        };
+        QCOMPARE(scroll(-1), padding + 4);
+        QCOMPARE(scroll(-1), padding + 8);
+        QCOMPARE(scroll(-1), entry);
+        QCOMPARE(scroll(-1), entry + 4);
+        QCOMPARE(scroll(1), entry);
+        QCOMPARE(scroll(1), padding + 8);
+        QCOMPARE(scroll(1), padding + 4);
+        QCOMPARE(scroll(1), padding);
     }
 
     void followToken_data()

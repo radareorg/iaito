@@ -27,7 +27,7 @@ The following suites cover additional core and widget behavior:
 | `android` | Runtime installation, encoded document URIs, APK assets, ABI and r2 requirements |
 | `binlisting` | Symbol names, type filters, classes, and hierarchy updates |
 | `dataanalysis` | Byte distributions, sparse reads, sampling, and plot navigation |
-| `decompileroptions` | Listing, editing, and selecting decompiler options |
+| `decompileroptions` | Listing, editing, and selecting decompiler options, and cancelling a running decompilation |
 | `disassembly` | Token navigation, hit bounds, and scroll repainting |
 | `exceptioninfo` | Exception ranges, metadata, navigation, and compact bars |
 | `graphcolors` | Native graph node backgrounds, assembly color themes, and custom node colors |
@@ -45,6 +45,10 @@ The following suites cover additional core and widget behavior:
 to a C++ fixture with demangled symbols, classes, and the expected `moneypunct`
 and `pos_format` names. `hexpat` skips its real-plugin test unless `HEXPAT_PLUGIN`
 points to `hexpat.r2.js`; see [its README](hexpat/README.md).
+`decompileroptions` skips its r2sleigh tests unless `IAITO_TEST_R2SLEIGH_PLUGIN`
+points to the r2sleigh core plugin; cancelling its decompilation also needs
+`IAITO_TEST_R2SLEIGH_BINARY`, a binary whose `main` takes seconds to decompile,
+such as radare2's `test/bins/elf/bash`.
 
 To save the optional name-list rendering screenshots, set
 `IAITO_NAMELIST_SCREENSHOTS` to an existing output directory.

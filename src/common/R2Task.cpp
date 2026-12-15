@@ -72,12 +72,17 @@ void R2Task::startTask()
 
 void R2Task::breakTask()
 {
-    if (task && task->core) {
-        // Set the console breaked flag so the running r2 command checks it
-        // and returns early.  Uses the same mechanism as the analysis
-        // progress dialog interrupt (see commit a0ce535).
+    if (!task) {
+        return;
+    }
+#if R2_VERSION_NUMBER >= 60005
+    // The task runs its command on its own child console, so break that one.
+    r_core_task_cancel(task, false);
+#else
+    if (task->core) {
         Core()->setConsBreaked();
     }
+#endif
 }
 
 void R2Task::joinTask()

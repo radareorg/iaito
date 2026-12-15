@@ -156,8 +156,8 @@ private slots:
         auto *menu = graph.findChild<DisassemblyContextMenu *>();
         auto *secondMenu = secondGraph.findChild<DisassemblyContextMenu *>();
         QVERIFY(checkbox && menu && secondMenu);
-        auto *action = addressAction(*menu, QStringLiteral("Show addresses"));
-        auto *secondAction = addressAction(*secondMenu, QStringLiteral("Show addresses"));
+        auto *action = addressAction(*menu, QStringLiteral("Show Addresses"));
+        auto *secondAction = addressAction(*secondMenu, QStringLiteral("Show Addresses"));
         auto *backgroundAction = addressAction(graph);
         QVERIFY(action && secondAction && backgroundAction);
         QVERIFY(QMetaObject::invokeMethod(menu, "aboutToShow", Qt::DirectConnection));
@@ -180,7 +180,7 @@ private slots:
 
         QWidget disassemblyParent;
         DisassemblyContextMenu disassemblyMenu(&disassemblyParent, nullptr);
-        auto *disassemblyAction = addressAction(disassemblyMenu, QStringLiteral("Show addresses"));
+        auto *disassemblyAction = addressAction(disassemblyMenu, QStringLiteral("Show Addresses"));
         QVERIFY(disassemblyAction);
         QCOMPARE(disassemblyAction->isChecked(), disassemblyAddresses);
         disassemblyAction->trigger();

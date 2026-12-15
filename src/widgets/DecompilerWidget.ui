@@ -31,6 +31,79 @@
      <number>0</number>
     </property>
     <item>
+     <widget class="QWidget" name="findBar">
+      <property name="visible">
+       <bool>false</bool>
+      </property>
+      <layout class="QHBoxLayout" name="findLayout">
+       <property name="leftMargin">
+        <number>4</number>
+       </property>
+       <property name="topMargin">
+        <number>2</number>
+       </property>
+       <property name="rightMargin">
+        <number>4</number>
+       </property>
+       <property name="bottomMargin">
+        <number>2</number>
+       </property>
+       <item>
+        <widget class="QLineEdit" name="findEdit">
+         <property name="accessibleName">
+          <string>Find in decompiler</string>
+         </property>
+         <property name="placeholderText">
+          <string>Find in decompiler</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLabel" name="findStatus"/>
+       </item>
+       <item>
+        <widget class="QToolButton" name="findPrevious">
+         <property name="accessibleName">
+          <string>Previous match</string>
+         </property>
+         <property name="toolTip">
+          <string>Previous match</string>
+         </property>
+         <property name="arrowType">
+          <enum>Qt::UpArrow</enum>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QToolButton" name="findNext">
+         <property name="accessibleName">
+          <string>Next match</string>
+         </property>
+         <property name="toolTip">
+          <string>Next match</string>
+         </property>
+         <property name="arrowType">
+          <enum>Qt::DownArrow</enum>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QToolButton" name="closeFind">
+         <property name="accessibleName">
+          <string>Close find</string>
+         </property>
+         <property name="toolTip">
+          <string>Close find</string>
+         </property>
+         <property name="text">
+          <string notr="true">×</string>
+         </property>
+        </widget>
+       </item>
+      </layout>
+     </widget>
+    </item>
+    <item>
      <widget class="DecompilerTextEdit" name="textEdit">
       <property name="lineWrapMode">
        <enum>QPlainTextEdit::NoWrap</enum>

@@ -12,6 +12,7 @@
 #include "R2GhidraCmdDecompiler.h"
 #include "R2HermesDecompiler.h"
 #include "R2JadxDecompiler.h"
+#include "R2SleighDecompiler.h"
 #include "R2SourceDecompiler.h"
 #include "R2pdcCmdDecompiler.h"
 #include "R2retdecDecompiler.h"
@@ -321,6 +322,9 @@ IaitoApplication::IaitoApplication(int &argc, char **argv)
     }
     if (R2GhidraCmdDecompiler::isAvailable()) {
         Core()->registerDecompiler(new R2GhidraCmdDecompiler(Core()));
+    }
+    if (R2SleighDecompiler::isAvailable()) {
+        Core()->registerDecompiler(new R2SleighDecompiler(Core()));
     }
     if (R2AnotesDecompiler::isAvailable()) {
         Core()->registerDecompiler(new R2AnotesDecompiler(Core()));

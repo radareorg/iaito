@@ -10,18 +10,31 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLineEdit>
+#include <QMessageBox>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 
 static int fakeR2pm(const QStringList &args)
 {
+    const QString firstPath = qEnvironmentVariable("PATH").section(QDir::listSeparator(), 0, 0);
+    if (QDir(firstPath).canonicalPath()
+        != QDir(QCoreApplication::applicationDirPath()).canonicalPath()) {
+        std::fputs("r2pm's directory is missing from the start of PATH\n", stderr);
+        return 1;
+    }
     QFile log(qEnvironmentVariable("IAITO_TEST_R2PM_LOG"));
     if (!log.open(QIODevice::WriteOnly | QIODevice::Append)) {
         return 1;
     }
     log.write(args.join(' ').toUtf8() + '\n');
+    if (args.first() == "-U" && qEnvironmentVariableIsSet("IAITO_TEST_R2PM_UPDATE_FAIL")) {
+        std::fputs("Package database update failed\n", stderr);
+        return 1;
+    }
     if (args.first() == "-sj" || args.first() == "-Asj") {
         const auto packages = QJsonDocument::fromJson(R"([
             {"name":"source","desc":"shared","platforms":["linux","darwin"],"binary":false},
@@ -53,6 +66,7 @@ class PackageManagerTests : public QObject
 
     QTemporaryDir directory;
     QByteArray originalPath;
+    QByteArray originalPrefix;
 
     static QCheckBox *checkBox(PackageManagerDialog &dialog, const QString &text)
     {
@@ -89,23 +103,71 @@ private slots:
     void initTestCase()
     {
         QVERIFY(directory.isValid());
+        QVERIFY(QDir(directory.path()).mkdir("bin"));
 #ifdef Q_OS_WIN
-        const QString executable = directory.filePath("r2pm.exe");
+        const QString executable = directory.filePath("bin/r2pm.exe");
 #else
-        const QString executable = directory.filePath("r2pm");
+        const QString executable = directory.filePath("bin/r2pm");
 #endif
         QVERIFY(QFile::copy(QCoreApplication::applicationFilePath(), executable));
         originalPath = qgetenv("PATH");
+        originalPrefix = qgetenv("R2_PREFIX");
         qputenv(
             "PATH",
-            directory.path().toLocal8Bit() + QDir::listSeparator().toLatin1() + originalPath);
+            directory.filePath("bin").toLocal8Bit() + QDir::listSeparator().toLatin1()
+                + originalPath);
+        qputenv("R2_PREFIX", directory.path().toLocal8Bit());
         qputenv("IAITO_TEST_R2PM_LOG", directory.filePath("commands").toLocal8Bit());
     }
 
     void cleanupTestCase()
     {
         qputenv("PATH", originalPath);
+        if (originalPrefix.isNull()) {
+            qunsetenv("R2_PREFIX");
+        } else {
+            qputenv("R2_PREFIX", originalPrefix);
+        }
         qunsetenv("IAITO_TEST_R2PM_LOG");
+    }
+
+    void findsR2pmOutsidePath_data()
+    {
+        QTest::addColumn<bool>("updateFails");
+        QTest::newRow("fresh database") << false;
+        QTest::newRow("cached database") << true;
+    }
+
+    void findsR2pmOutsidePath()
+    {
+        QFETCH(bool, updateFails);
+        const QByteArray path = qgetenv("PATH");
+        const auto restoreEnvironment = qScopeGuard([&] {
+            qputenv("PATH", path);
+            qunsetenv("IAITO_TEST_R2PM_UPDATE_FAIL");
+        });
+        qputenv("PATH", directory.path().toLocal8Bit());
+        if (updateFails) {
+            qputenv("IAITO_TEST_R2PM_UPDATE_FAIL", "1");
+        }
+
+        QString warning;
+        QTimer timer;
+        connect(&timer, &QTimer::timeout, this, [&] {
+            if (auto *message = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                warning = message->text();
+                message->accept();
+            }
+        });
+        timer.start(0);
+        const auto before = commands().size();
+        PackageManagerDialog dialog;
+        timer.stop();
+        QVERIFY2(warning.isEmpty(), qPrintable(warning));
+        QCOMPARE(commands().mid(before), QByteArray("-l\n-U\n-Asj\n"));
+        auto *table = dialog.findChild<QTableWidget *>();
+        QVERIFY(table);
+        QCOMPARE(visiblePackages(table), QStringList({"both", "legacy", "script", "source"}));
     }
 
     void filtersAndSelection()

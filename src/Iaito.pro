@@ -53,7 +53,7 @@ ICON = img/iaito.icns
 # Icon/resources for Windows
 win32: RC_ICONS = img/iaito.ico
 
-QT += widgets svg network
+QT += widgets svg network concurrent
 QT_CONFIG -= no-pkg-config
 
 greaterThan(QT_MAJOR_VERSION, 5): QT += svgwidgets
@@ -190,6 +190,8 @@ SOURCES += \
     widgets/ExceptionBar.cpp \
     Main.cpp \
     core/Iaito.cpp \
+    core/FilesystemEvidence.cpp \
+    core/FilesystemSearch.cpp \
     dialogs/EditStringDialog.cpp \
     dialogs/DumpDialog.cpp \
     dialogs/WriteCommandsDialogs.cpp \
@@ -209,6 +211,7 @@ SOURCES += \
     core/MainWindow.cpp \
     core/DockManager.cpp \
     core/QtDockBackend.cpp \
+    common/CommandProcess.cpp \
     common/Helpers.cpp \
     common/FileDialog.cpp \
     common/FilePaths.cpp \
@@ -285,16 +288,23 @@ SOURCES += \
     widgets/IaitoTreeWidget.cpp \
     widgets/MapsWidget.cpp \
     widgets/BinariesWidget.cpp \
+    widgets/BinaryComparisonWidget.cpp \
     widgets/FilesWidget.cpp \
     widgets/FilesystemWidget.cpp \
+    widgets/FilesystemDrag.cpp \
+    widgets/FilesystemAllocationView.cpp \
+    widgets/ForensicsWidget.cpp \
+    widgets/ForensicsCase.cpp \
     common/SourceLineReference.cpp \
     widgets/GraphWidget.cpp \
     widgets/OverviewWidget.cpp \
     common/JsonTreeItem.cpp \
     common/JsonModel.cpp \
     dialogs/VersionInfoDialog.cpp \
+    dialogs/R2AiSettingsDialog.cpp \
     widgets/ZignaturesWidget.cpp \
     common/AsyncTask.cpp \
+    common/BinaryPatchTask.cpp \
     common/DecompileTask.cpp \
     dialogs/AsyncTaskDialog.cpp \
     widgets/StackWidget.cpp \
@@ -355,6 +365,7 @@ SOURCES += \
     common/SelectionHighlight.cpp \
     common/Decompiler.cpp \
     common/R2GhidraCmdDecompiler.cpp \
+    common/R2SleighDecompiler.cpp \
     common/R2JadxDecompiler.cpp \
     common/ShortcutKeys.cpp \
     common/ShortcutManager.cpp \
@@ -419,6 +430,7 @@ HEADERS  += \
     common/PreviewTooltip.h \
     common/RichTextPainter.h \
     common/CachedFontMetrics.h \
+    common/CommandProcess.h \
     common/Helpers.h \
     common/FileDialog.h \
     common/FilePaths.h \
@@ -511,16 +523,24 @@ HEADERS  += \
     widgets/IaitoTreeWidget.h \
     widgets/MapsWidget.h \
     widgets/BinariesWidget.h \
+    widgets/BinaryComparisonWidget.h \
     widgets/FilesWidget.h \
     widgets/FilesystemWidget.h \
+    widgets/FilesystemDrag.h \
+    widgets/FilesystemAllocationView.h \
+    core/FilesystemEvidence.h \
+    widgets/ForensicsWidget.h \
+    widgets/ForensicsTask.h \
     common/SourceLineReference.h \
     widgets/GraphWidget.h \
     widgets/OverviewWidget.h \
     common/JsonTreeItem.h \
     common/JsonModel.h \
     dialogs/VersionInfoDialog.h \
+    dialogs/R2AiSettingsDialog.h \
     widgets/ZignaturesWidget.h \
     common/AsyncTask.h \
+    common/BinaryPatchTask.h \
     common/DecompileTask.h \
     dialogs/AsyncTaskDialog.h \
     widgets/StackWidget.h \
@@ -590,6 +610,7 @@ HEADERS  += \
     common/SelectionHighlight.h \
     common/Decompiler.h \
     common/R2GhidraCmdDecompiler.h \
+    common/R2SleighDecompiler.h \
     common/R2JadxDecompiler.h \
     common/R2DecaiDecompiler.h \
     common/R2AiDecompiler.h \
@@ -637,6 +658,8 @@ HEADERS  += \
 GRAPHVIZ_HEADERS = widgets/GraphvizLayout.h
 
 FORMS    += \
+    widgets/ForensicsWidget.ui \
+    widgets/FilesystemAllocationView.ui \
     widgets/GlobalVariablesWidget.ui \
     widgets/DataAnalysisWidget.ui \
     dialogs/AboutDialog.ui \
@@ -679,6 +702,7 @@ FORMS    += \
     dialogs/R2PluginsDialog.ui \
     dialogs/VersionInfoDialog.ui \
     widgets/ZignaturesWidget.ui \
+    widgets/BinaryComparisonWidget.ui \
     dialogs/AsyncTaskDialog.ui \
     dialogs/R2TaskDialog.ui \
     widgets/StackWidget.ui \

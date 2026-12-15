@@ -12,16 +12,13 @@
 #include <r_codemeta.h>
 #include <r_version.h>
 
-// Add mi to code and release mi. Since radare2 6.1.0 r_codemeta_add_item
-// stores a deep copy, so the caller still owns the whole item; before that
-// it took over the item's strings and only the struct was left to free.
+// radare2 6.1.0 and later store a deep copy. Older versions can keep the
+// original item pointer in the annotation tree.
 inline void addCodeMetaItem(RCodeMeta *code, RCodeMetaItem *mi)
 {
     r_codemeta_add_item(code, mi);
 #if R2_VERSION_NUMBER >= 60100
     r_codemeta_item_free(mi);
-#else
-    free(mi);
 #endif
 }
 
@@ -59,7 +56,7 @@ inline std::optional<CodeMetaRange> codeMetaOffsetRangeFromJson(
     }
 
     if (end == start) {
-        int lineStart = code.lastIndexOf(QLatin1Char('\n'), start - 1);
+        int lineStart = start > 0 ? code.lastIndexOf(QLatin1Char('\n'), start - 1) : -1;
         lineStart = (lineStart < 0) ? 0 : lineStart + 1;
         int lineEnd = code.indexOf(QLatin1Char('\n'), start);
         if (lineEnd < 0) {

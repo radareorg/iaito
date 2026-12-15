@@ -25,6 +25,7 @@
 #include <QStyleOption>
 #include <QTabBar>
 #include <QTimer>
+#include <QToolButton>
 #include <QToolTip>
 #include <QWidget>
 #include <QtMath>
@@ -51,9 +52,9 @@ int touchItemHeight(const Theme &theme)
     return qMax(theme.metrics.controlHeight, mobilePlatform() ? 44 : 48);
 }
 
-bool isDockTabBar(const QWidget *widget)
+bool isPanelTabBar(const QWidget *widget)
 {
-    return widget && widget->property("iaitoDockTabBarConfigured").toBool();
+    return widget && widget->property("iaitoPanelTabStyle").toBool();
 }
 
 // Paint above the window contents so toolbars and dock panels cannot cover the
@@ -208,6 +209,37 @@ IaitoStyle::IaitoStyle()
 IaitoStyle *IaitoStyle::instance()
 {
     return s_instance;
+}
+
+void IaitoStyle::stylePanelTabs(QTabBar *tabBar)
+{
+    tabBar->setProperty("iaitoPanelTabStyle", true);
+    tabBar->setElideMode(Qt::ElideRight);
+    tabBar->setUsesScrollButtons(true);
+}
+
+QSize IaitoStyle::panelButtonSize()
+{
+    const auto *style = instance();
+    QSize size = style && style->theme().touch ? QSize(24, 48) : QSize(16, 18);
+    if (style && style->theme().skin == Skin::Windows) {
+        size = QSize(style->theme().metrics.iconSize, style->theme().metrics.controlHeight);
+    }
+    size.setHeight(qMax(size.height(), QFontMetrics(qApp->font()).height() + 4));
+    return size;
+}
+
+QToolButton *IaitoStyle::createPanelTabCloseButton(QWidget *parent)
+{
+    auto *button = new QToolButton(parent);
+    button->setAutoRaise(true);
+    button->setCursor(Qt::ArrowCursor);
+    button->setFocusPolicy(Qt::NoFocus);
+    button->setText(QString(QChar(0x00d7)));
+    button->setStyleSheet(QStringLiteral(
+        "QToolButton { border: 0px; background: transparent; padding: 0px; }"
+        "QToolButton:hover { background: palette(midlight); }"));
+    return button;
 }
 
 void IaitoStyle::setTheme(const Theme &theme, const QPalette &palette)
@@ -805,7 +837,7 @@ void IaitoStyle::drawControl(
         painter->restore();
         return;
     }
-    if (element == CE_TabBarTabLabel && isDockTabBar(widget)) {
+    if (element == CE_TabBarTabLabel && isPanelTabBar(widget)) {
         if (const auto *tab = qstyleoption_cast<const QStyleOptionTab *>(option)) {
             const QRect textRect = subElementRect(SE_TabBarTabText, tab, widget);
             QString title = tab->text;
@@ -835,7 +867,7 @@ void IaitoStyle::drawControl(
         }
     }
     if (m_theme.skin == Skin::Windows || m_theme.skin == Skin::Native) {
-        if (element == CE_TabBarTab && isDockTabBar(widget)) {
+        if (element == CE_TabBarTab && isPanelTabBar(widget)) {
             QProxyStyle::drawControl(CE_TabBarTabShape, option, painter, widget);
             drawControl(CE_TabBarTabLabel, option, painter, widget);
             return;
@@ -1746,7 +1778,7 @@ int IaitoStyle::pixelMetric(
             break;
         }
     }
-    if (metric == PM_TabBarTabHSpace && isDockTabBar(widget)) {
+    if (metric == PM_TabBarTabHSpace && isPanelTabBar(widget)) {
         return m_theme.skin == Skin::Windows ? 3 * m_theme.metrics.spacing : 20;
     }
     if (m_theme.skin == Skin::Windows) {
@@ -1833,7 +1865,7 @@ QRect IaitoStyle::subElementRect(
     if (m_theme.touch && (element == SE_CheckBoxClickRect || element == SE_RadioButtonClickRect)) {
         return option->rect;
     }
-    if (isDockTabBar(widget)) {
+    if (isPanelTabBar(widget)) {
         if (const auto *tab = qstyleoption_cast<const QStyleOptionTab *>(option)) {
             if (element == SE_TabBarTabLeftButton) {
                 return QRect(
@@ -1950,7 +1982,7 @@ QSize IaitoStyle::sizeFromContents(
     // Android's native style can impose large minimums before our own sizing runs.
     QSize s = nativeSize ? QProxyStyle::sizeFromContents(type, option, contentsSize, widget)
                          : QCommonStyle::sizeFromContents(type, option, contentsSize, widget);
-    if (type == CT_TabBarTab && isDockTabBar(widget)) {
+    if (type == CT_TabBarTab && isPanelTabBar(widget)) {
         if (const auto *tab = qstyleoption_cast<const QStyleOptionTab *>(option)) {
             // Match the symmetric icon/close margins used by SE_TabBarTabText.
             // Qt normally reserves a button margin only on the occupied side.

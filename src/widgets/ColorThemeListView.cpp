@@ -459,6 +459,9 @@ const QMap<QString, OptionInfo> optionInfoMap__ = {
     {"usrcmt", {QObject::tr("Comment created by user"), QObject::tr("Color of user Comment")}},
     {"args", {"", "args"}},
     {"fname", {QObject::tr("Color of names of functions"), QObject::tr("Function name")}},
+    {"fcnbg",
+     {QObject::tr("Background of function headers, entry xrefs, and variables"),
+      QObject::tr("Function prelude")}},
     {"floc", {QObject::tr("Color of function location"), QObject::tr("Function location")}},
     {"fline",
      {QObject::tr(

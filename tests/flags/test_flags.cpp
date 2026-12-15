@@ -15,6 +15,8 @@
 #include "widgets/NameListView.h"
 #include "widgets/SymbolsWidget.h"
 
+#include <algorithm>
+#include <QClipboard>
 #include <QColorDialog>
 #include <QContextMenuEvent>
 #include <QDialogButtonBox>
@@ -286,10 +288,22 @@ private slots:
         analyze->trigger();
         QVERIFY(Core()->functionIn(0x400));
         DisassemblyContextMenu disasmMenu(&parent, nullptr);
-        QCOMPARE(disasmMenu.actions().first()->text(), QString("Analyze function"));
-        QCOMPARE(
-            disasmMenu.actions().first()->shortcut(),
-            ShortcutMgr()->sequence("disasm.defineFunction"));
+        disasmMenu.setOffset(0x400);
+        QVERIFY(QMetaObject::invokeMethod(&disasmMenu, "aboutToShow", Qt::DirectConnection));
+        const auto actions = disasmMenu.actions();
+        QVERIFY(actions.size() > 3);
+        QCOMPARE(actions.at(0)->text(), QString("Rename Function..."));
+        QVERIFY(actions.at(0)->isVisible());
+        QCOMPARE(actions.at(1)->text(), QString("Add Comment"));
+        QCOMPARE(actions.at(3)->text(), QString("Analyze Function"));
+        QCOMPARE(actions.at(3)->shortcut(), ShortcutMgr()->sequence("disasm.defineFunction"));
+        auto selectionCopy = std::find_if(actions.begin(), actions.end(), [](const QAction *action) {
+            return action->text() == QStringLiteral("Copy Selection");
+        });
+        QVERIFY(selectionCopy != actions.end());
+        QVERIFY(!(*selectionCopy)->isVisible());
+        disasmMenu.setCanCopy(true);
+        QVERIFY((*selectionCopy)->isVisible());
     }
 
     void hexFlags_data()
@@ -392,8 +406,16 @@ private slots:
         QCOMPARE(flag->size, ut64(direction ? 12 : 1));
     }
 
+    void flagMenuDeletion_data()
+    {
+        QTest::addColumn<bool>("keyboard");
+        QTest::newRow("mouse") << false;
+        QTest::newRow("keyboard") << true;
+    }
+
     void flagMenuDeletion()
     {
+        QFETCH(bool, keyboard);
         QWidget parent;
         Core()->addFlag(0x100, "test.delete", 8);
         Core()->addFlag(0x108, "test.keep", 1);
@@ -414,13 +436,24 @@ private slots:
             QTimer::singleShot(0, menu, &QMenu::close);
             QCOMPARE(start, RVA(0x100));
             QCOMPARE(end, RVA(0x107));
+            const auto actions = menu->actions();
+            QVERIFY(actions.size() > 4);
+            QCOMPARE(actions.at(0)->text(), QString("Copy Selection"));
+            QCOMPARE(actions.at(1)->text(), QString("Copy Address"));
+            QCOMPARE(actions.at(4)->text(), QString("Select Range..."));
+            actions.at(0)->trigger();
+            QCOMPARE(QApplication::clipboard()->text(), QString("1f2003d51f2003d5"));
+            actions.at(1)->trigger();
+            QCOMPARE(QApplication::clipboard()->text(), RAddressString(start));
             QAction *remove = nullptr;
             QAction *edit = nullptr;
             for (auto *action : menu->actions()) {
-                if (action->text() == "Delete flag") {
+                if (action->text() == "Delete Flag") {
                     remove = action;
-                } else if (action->text() == "Edit flag...") {
+                } else if (action->text() == "Edit Flag...") {
                     edit = action;
+                } else if (action->text() == "Add Flag...") {
+                    QVERIFY(!action->isVisible());
                 }
             }
             QVERIFY(edit);
@@ -434,10 +467,14 @@ private slots:
             remove->trigger();
         });
         QFontMetricsF metrics(font);
-        const QPoint point(
+        const QPoint mousePoint(
             qRound(22 * metrics.size(Qt::TextSingleLine, "F").width()),
             qRound(17.5 * qCeil(metrics.height())));
-        QContextMenuEvent event(QContextMenuEvent::Mouse, point, hex.viewport()->mapToGlobal(point));
+        const QPoint point = keyboard ? QPoint() : mousePoint;
+        QContextMenuEvent event(
+            keyboard ? QContextMenuEvent::Keyboard : QContextMenuEvent::Mouse,
+            point,
+            hex.viewport()->mapToGlobal(point));
         QApplication::sendEvent(hex.viewport(), &event);
         QVERIFY(menuOpened);
         QVERIFY(!r_flag_get(Core()->core()->flags, "test.delete"));
@@ -450,7 +487,7 @@ private slots:
         disasmMenu.popup(QPoint());
         QAction *remove = nullptr;
         for (auto *action : disasmMenu.findChildren<QAction *>()) {
-            if (action->text().startsWith("Delete flag at")) {
+            if (action->text() == "Delete Flag") {
                 remove = action;
             }
         }
@@ -500,7 +537,7 @@ private slots:
         QVERIFY(menu);
         bool shownInMenu = false;
         for (auto *action : menu->findChildren<QAction *>()) {
-            shownInMenu |= action->shortcut() == custom && action->text().contains("flag");
+            shownInMenu |= action->shortcut() == custom && action->text().contains("Flag");
 #if QT_VERSION >= QT_VERSION_CHECK(5, 10, 0)
             if (action->shortcut() == custom) {
                 QVERIFY(action->isShortcutVisibleInContextMenu());

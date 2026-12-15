@@ -204,7 +204,7 @@ static const QHash<QString, QVariant> asmOptions
        {"asm.flags.real", true},    {"esil.breakoninvalid", false},
        {"graph.addr", false},       {"asm.addr", true},
        {"asm.addr.relto", ""},      {"asm.addr.base", "16"},
-       {"asm.flags.offset", false}};
+       {"asm.flags.offset", false}, {"asm.switch", true}};
 
 Configuration::Configuration()
     : QObject()

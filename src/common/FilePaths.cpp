@@ -1,8 +1,11 @@
 #include "FilePaths.h"
 
+#include <r_userconf.h>
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 
 QString Iaito::fileNameFromUrl(const QUrl &url)
@@ -55,3 +58,31 @@ QString Iaito::importFile(const QString &source, const QString &directory, QStri
     destination.setAutoRemove(false);
     return path;
 }
+
+QString Iaito::findRadareTool(const QString &name)
+{
+    const QString appDirectory = QCoreApplication::applicationDirPath();
+    QStringList directories{appDirectory};
+#ifdef MACOS_R2_BUNDLED
+    directories.append(QDir(appDirectory).absoluteFilePath(QStringLiteral("../Helpers")));
+#endif
+    directories.append(QStringLiteral(R2_BINDIR));
+    const QString prefix = qEnvironmentVariable("R2_PREFIX");
+    if (!prefix.isEmpty()) {
+        directories.prepend(QDir(prefix).filePath("bin"));
+    }
+    QString tool = QStandardPaths::findExecutable(name, directories);
+    return tool.isEmpty() ? QStandardPaths::findExecutable(name) : tool;
+}
+
+#if QT_CONFIG(process)
+QProcessEnvironment Iaito::radareToolEnvironment(const QString &executable)
+{
+    auto environment = QProcessEnvironment::systemEnvironment();
+    const QString toolDirectory = QDir::toNativeSeparators(QFileInfo(executable).absolutePath());
+    const QString path = environment.value("PATH");
+    environment.insert(
+        "PATH", path.isEmpty() ? toolDirectory : toolDirectory + QDir::listSeparator() + path);
+    return environment;
+}
+#endif

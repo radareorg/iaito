@@ -67,6 +67,8 @@ class CallGraphWidget;
 class MapsWidget;
 class FilesWidget;
 class FilesystemWidget;
+class ForensicsWidget;
+class BinaryComparisonWidget;
 class BinariesWidget;
 class ZoomWidget;
 class DataAnalysisWidget;
@@ -74,6 +76,7 @@ class XrefsWidget;
 class RefsWidget;
 class CodeInfoWidget;
 class DockManager;
+class R2AIWidget;
 
 namespace Ui {
 class MainWindow;
@@ -157,6 +160,7 @@ public:
     void showMemoryWidget();
     void showMemoryWidget(MemoryWidgetType type);
     void showDataAnalysis(RVA start, RVA end);
+    void focusAiPrompt(RVA address = RVA_INVALID);
     void gotoOffset(const QString &offset);
     bool seekFromMobileSidebar(const QWidget *source, RVA address);
     enum class AddressTypeHint { Function, Data, Unknown };
@@ -264,6 +268,7 @@ private slots:
     void on_actionImportSymbols_triggered();
     void on_actionImportDWARF_triggered();
     void on_actionImportFLIRT_triggered();
+    void on_actionApplyBinaryPatch_triggered();
     void on_actionImportProjectArchive_triggered();
 
     void on_actionExport_as_code_triggered();
@@ -314,6 +319,7 @@ private:
     ut64 hexdumpTopOffset;
     ut64 hexdumpBottomOffset;
     QString filename;
+    R2AIWidget *r2aiDock = nullptr;
     std::unique_ptr<Ui::MainWindow> ui;
     Highlighter *highlighter;
     VisualNavbar *visualNavbar = nullptr;
@@ -387,6 +393,8 @@ private:
     CallGraphWidget *globalCallGraphDock = nullptr;
     ZoomWidget *zoomDock = nullptr;
     DataAnalysisWidget *dataAnalysisDock = nullptr;
+    ForensicsWidget *forensicsDock = nullptr;
+    BinaryComparisonWidget *comparisonDock = nullptr;
     XrefsWidget *xrefsDock = nullptr;
     RefsWidget *refsDock = nullptr;
     CodeInfoWidget *codeInfoDock = nullptr;
@@ -416,9 +424,8 @@ private:
         bool reuseCurrentFile = false);
 
     Iaito::IaitoLayout getViewLayout();
-    Iaito::IaitoLayout getViewLayout(const QString &name);
 
-    void setViewLayout(const Iaito::IaitoLayout &layout);
+    void setViewLayout(const QString &name);
     void loadLayouts(QSettings &settings);
     void saveLayouts(QSettings &settings);
 

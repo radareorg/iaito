@@ -6,6 +6,7 @@
 #include "widgets/DecompilerWidget.h"
 
 #include <QLabel>
+#include <QLineEdit>
 #include <QScrollBar>
 #include <QSettings>
 #include <QSignalSpy>
@@ -38,10 +39,10 @@ public:
 
     RCodeMeta *decompileSync(RVA) override
     {
-        RCodeMeta *code = r_codemeta_new(source.toUtf8().constData());
+        RCodeMeta *code = r_codemeta_new(sourceText.toUtf8().constData());
         int start = 0;
         int line = 0;
-        for (const QString &text : source.split(QLatin1Char('\n'))) {
+        for (const QString &text : sourceText.split(QLatin1Char('\n'))) {
             auto *offset = r_codemeta_item_new();
             offset->type = R_CODEMETA_TYPE_OFFSET;
             offset->start = start;
@@ -54,12 +55,14 @@ public:
         return code;
     }
     void decompileAt(RVA address) override { emit finished(decompileSync(address)); }
+    QString sourceText = source;
 };
 
 class DecompilerFoldingTests : public QObject
 {
     Q_OBJECT
     QTemporaryDir settings;
+    FoldingDecompiler *decompiler = nullptr;
 
 private slots:
     void initTestCase()
@@ -73,7 +76,8 @@ private slots:
         Config()->loadInitial();
         Config()->setOutputRedirectionEnabled(false);
         Config()->setDecompilerAutoRefreshEnabled(false);
-        QVERIFY(Core()->registerDecompiler(new FoldingDecompiler));
+        decompiler = new FoldingDecompiler;
+        QVERIFY(Core()->registerDecompiler(decompiler));
         Config()->setSelectedDecompiler("test-folding");
         Core()->cmd("o malloc://64");
         Core()->setConfig("asm.arch", "x86");
@@ -85,6 +89,7 @@ private slots:
 
     void init()
     {
+        decompiler->sourceText = source;
         Config()->setDecompilerShowAddresses(false);
         Config()->setDecompilerShowDisassembly(false);
         Core()->seek(0);
@@ -333,6 +338,85 @@ private slots:
         QCOMPARE(edit->textCursor().blockNumber(), 3);
         QVERIFY(edit->textCursor().block().isVisible());
         QCOMPARE(Core()->getOffset(), RVA(0));
+    }
+
+    void findHighlightsAndScrollsWithoutSeeking()
+    {
+        decompiler->sourceText = QStringLiteral(
+                                     "void f() {\n"
+                                     "    if (x) {\n"
+                                     "        work();\n"
+                                     "        first_needle();\n"
+                                     "    }\n")
+                                 + QStringLiteral("    work();\n").repeated(100)
+                                 + QStringLiteral("    second_NEEDLE();\n}\n");
+        MainWindow main;
+        DecompilerWidget widget(&main);
+        widget.getSeekable()->setSynchronization(false);
+        widget.setParent(nullptr);
+        widget.resize(600, 300);
+        widget.show();
+        QTRY_VERIFY(widget.isVisibleToUser());
+        QVERIFY(QMetaObject::invokeMethod(&widget, "refreshDecompiler"));
+        auto *edit = widget.findChild<DecompilerTextEdit *>("textEdit");
+        auto *find = widget.findChild<QLineEdit *>("findEdit");
+        auto *status = widget.findChild<QLabel *>("findStatus");
+        QVERIFY(edit && find && status);
+        QTRY_COMPARE(edit->toPlainText(), decompiler->sourceText);
+        edit->collapseAll();
+        QVERIFY(!edit->document()->findBlockByNumber(3).isVisible());
+        widget.activateWindow();
+        edit->setFocus();
+        QTRY_VERIFY(edit->hasFocus());
+        QVERIFY(!find->isVisible());
+
+        QSignalSpy seeks(widget.getSeekable(), &IaitoSeekable::seekableSeekChanged);
+        QTest::keyClick(edit, Qt::Key_F, Qt::ControlModifier);
+        QTRY_VERIFY(find->hasFocus());
+        QTest::keyClicks(find, "needle");
+        QCOMPARE(status->text(), QString("1 of 2"));
+        QCOMPARE(edit->textCursor().blockNumber(), 3);
+        QCOMPARE(edit->textCursor().selectedText(), QString("needle"));
+        QVERIFY(edit->document()->findBlockByNumber(3).isVisible());
+
+        auto highlightedMatches = [edit]() {
+            int matches = 0;
+            for (const auto &selection : edit->extraSelections()) {
+                if (selection.cursor.selectedText().compare("needle", Qt::CaseInsensitive) == 0) {
+                    ++matches;
+                }
+            }
+            return matches;
+        };
+        QCOMPARE(highlightedMatches(), 2);
+        QTest::keyClick(find, Qt::Key_Return);
+        QCOMPARE(status->text(), QString("2 of 2"));
+        QCOMPARE(edit->textCursor().selectedText(), QString("NEEDLE"));
+        QVERIFY(edit->verticalScrollBar()->value() > 0);
+        QVERIFY(edit->viewport()->rect().contains(edit->cursorRect().center()));
+        QCOMPARE(seeks.count(), 0);
+
+        QTest::keyClick(find, Qt::Key_Return);
+        QCOMPARE(status->text(), QString("1 of 2"));
+        QTest::keyClick(find, Qt::Key_Return, Qt::ShiftModifier);
+        QCOMPARE(status->text(), QString("2 of 2"));
+        QTest::keyClick(find, Qt::Key_F, Qt::ControlModifier);
+        QCOMPARE(find->selectedText(), QString("needle"));
+        QTest::keyClicks(find, "missing");
+        QCOMPARE(status->text(), QString("No matches"));
+        QCOMPARE(highlightedMatches(), 0);
+        QVERIFY(!edit->textCursor().hasSelection());
+
+        find->setText("needle");
+        widget.setAddressColumnVisible(true);
+        QCOMPARE(highlightedMatches(), 2);
+        QTest::keyClick(find, Qt::Key_Return);
+        QTest::keyClick(find, Qt::Key_Escape);
+        QTRY_VERIFY(edit->hasFocus());
+        QVERIFY(!find->isVisible());
+        QVERIFY(!edit->textCursor().hasSelection());
+        QCOMPARE(highlightedMatches(), 0);
+        QCOMPARE(seeks.count(), 0);
     }
 };
 

@@ -8,6 +8,7 @@
 #include "core/IaitoCommon.h"
 #include "core/IaitoDescriptions.h"
 
+#include <memory>
 #include <QDebug>
 #include <QDir>
 #include <QErrorMessage>
@@ -24,6 +25,7 @@ class AsyncTaskManager;
 class BasicInstructionHighlighter;
 class IaitoCore;
 class Decompiler;
+class FilesystemEvidence;
 class R2Task;
 class R2TaskDialog;
 
@@ -55,6 +57,10 @@ public:
     explicit IaitoCore(QObject *parent = nullptr);
     ~IaitoCore();
     static IaitoCore *instance();
+    std::shared_ptr<FilesystemEvidence> openFilesystemEvidence(const QString &path, QString *error);
+    std::shared_ptr<FilesystemEvidence> openSessionFilesystemEvidence(
+        const std::shared_ptr<FilesystemEvidence> &previous);
+    RVA mapFilesystemEvidence(const std::shared_ptr<FilesystemEvidence> &source, RVA offset);
 
     void initialize(bool loadPlugins = true);
     void loadIaitoRC(int n);
@@ -594,6 +600,13 @@ public:
     QList<SymbolDescription> getAllSymbols();
     QList<HeaderDescription> getAllHeaders();
     QList<ZignatureDescription> getAllZignatures();
+    bool loadZignatureDatabase(const QString &path);
+    bool saveZignatureDatabase(const QString &path);
+    QString inspectFlirtSignature(const QString &path, bool apply);
+    QString loadWarpDatabase(const QString &path);
+    bool saveWarpDatabase(const QString &path);
+    bool loadTypeDatabase(const QString &path);
+    bool saveTypeDatabase(const QString &path);
     QList<CommentDescription> getAllComments(const QString &filterType);
     QList<RelocDescription> getAllRelocs();
     QList<StringDescription> getAllStrings();
@@ -767,6 +780,7 @@ public:
 
 signals:
     void refreshAll();
+    void filesystemMountsChanged();
 
     void functionRenamed(const RVA offset, const QString &new_name);
     void varsChanged();

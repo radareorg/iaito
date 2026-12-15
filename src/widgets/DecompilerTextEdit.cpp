@@ -10,6 +10,9 @@
 #include <QStyle>
 #include <QStyleOption>
 #include <QTextBlock>
+#include <QTextLayout>
+
+static constexpr int addressPadding = 4;
 
 DecompilerTextEdit::DecompilerTextEdit(QWidget *parent)
     : QPlainTextEdit(parent)
@@ -32,11 +35,11 @@ DecompilerTextEdit::DecompilerTextEdit(QWidget *parent)
         }
     });
     connect(this, &QPlainTextEdit::cursorPositionChanged, this, &DecompilerTextEdit::revealCursor);
-    updateFoldAreaGeometry();
+    updateGutterWidths();
 }
 
 void DecompilerTextEdit::setDecompiledCode(
-    const QString &text, const QString &source, bool preserveFolds)
+    const QString &text, const QString &source, bool preserveFolds, const QStringList &addresses)
 {
     QScopedValueRollback<bool> guard(updatingCode, true);
     QString normalizedSource = source;
@@ -58,6 +61,10 @@ void DecompilerTextEdit::setDecompiledCode(
     }
     regions.clear();
     setPlainText(text);
+    lineAddresses = addresses;
+    foldArea->setAccessibleName(
+        addresses.isEmpty() ? tr("Code folding") : tr("Addresses and code folding"));
+    updateGutterWidths();
     foldingSource = normalizedSource;
     findFoldRegions(normalizedSource);
     for (FoldRegion &region : regions) {
@@ -290,9 +297,23 @@ void DecompilerTextEdit::revealCursor()
     }
 }
 
+void DecompilerTextEdit::updateGutterWidths()
+{
+    const QFontMetrics metrics(font());
+    foldWidth = qMax(16, metrics.height());
+    addressWidth = 0;
+    for (const QString &address : lineAddresses) {
+        addressWidth = qMax(addressWidth, metrics.horizontalAdvance(address));
+    }
+    if (addressWidth > 0) {
+        addressWidth += 2 * addressPadding;
+    }
+    updateFoldAreaGeometry();
+}
+
 void DecompilerTextEdit::updateFoldAreaGeometry()
 {
-    const int width = qMax(16, fontMetrics().height());
+    const int width = foldWidth + addressWidth;
     if (viewportMargins().left() != width) {
         setViewportMargins(width, 0, 0, 0);
     }
@@ -310,13 +331,16 @@ void DecompilerTextEdit::changeEvent(QEvent *event)
 {
     QPlainTextEdit::changeEvent(event);
     if (event->type() == QEvent::FontChange) {
-        updateFoldAreaGeometry();
+        updateGutterWidths();
     }
     foldArea->update();
 }
 
 int DecompilerTextEdit::foldAt(const QPoint &point) const
 {
+    if (point.x() >= foldWidth) {
+        return -1;
+    }
     const QPoint viewportPoint = foldArea->mapTo(this, point) - viewport()->pos();
     const QTextCursor cursor = cursorForPosition(QPoint(0, viewportPoint.y()));
     const QRect rect = cursorRect(cursor);
@@ -360,6 +384,8 @@ void DecompilerTextEdit::paintFoldArea()
 {
     QPainter painter(foldArea);
     painter.fillRect(foldArea->rect(), palette().alternateBase());
+    painter.setFont(font());
+    painter.setPen(palette().color(QPalette::Text));
     for (QTextBlock block = firstVisibleBlock(); block.isValid(); block = block.next()) {
         if (!block.isVisible()) {
             continue;
@@ -368,14 +394,26 @@ void DecompilerTextEdit::paintFoldArea()
         if (rect.top() >= viewport()->height()) {
             break;
         }
-        const int index = foldForLine(block.blockNumber());
+        const int line = block.blockNumber();
+        const int height = qRound(blockBoundingRect(block).height());
+        if (line < lineAddresses.size() && !lineAddresses.at(line).isEmpty()) {
+            const auto textLine = block.layout()->lineAt(0);
+            painter.drawText(
+                QRect(
+                    foldWidth,
+                    qRound(rect.top()),
+                    addressWidth - addressPadding,
+                    qRound(textLine.height())),
+                Qt::AlignRight | Qt::AlignVCenter | Qt::TextSingleLine,
+                lineAddresses.at(line));
+        }
+        const int index = foldForLine(line);
         if (index < 0) {
             continue;
         }
         QStyleOption option;
         option.initFrom(foldArea);
-        option.rect = QRect(
-            0, qRound(rect.top()), foldArea->width(), qRound(blockBoundingRect(block).height()));
+        option.rect = QRect(0, qRound(rect.top()), foldWidth, height);
         option.state |= QStyle::State_Children;
         if (!regions.at(index).collapsed) {
             option.state |= QStyle::State_Open;

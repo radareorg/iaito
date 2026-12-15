@@ -4,22 +4,28 @@
 #include "IaitoDockWidget.h"
 
 #include <QHash>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QList>
+#include <QMap>
+#include <QQueue>
+#include <QSet>
 #include <QString>
 
 class MainWindow;
-class QCheckBox;
+class CommandProcess;
+class QAction;
 class QCompleter;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
 class QPushButton;
+class QStackedWidget;
 class QStandardItemModel;
 class QTabWidget;
-class QTextBrowser;
 class QTimer;
+class QToolButton;
 class QWidget;
-class QJsonObject;
 
 class R2AIWidget : public IaitoDockWidget
 {
@@ -29,89 +35,144 @@ public:
     explicit R2AIWidget(MainWindow *main);
     ~R2AIWidget() override;
 
+    void focusPrompt(RVA address = RVA_INVALID);
+    bool hasConversationFocus() const;
+    void closeCurrentConversation();
+    void selectConversation(int index);
+
+protected:
+    QWidget *widgetToFocusOnRaise() override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
 private slots:
     void onSendClicked();
     void onSettingsClicked();
+    void loadPlugin();
     void pollAsyncTasks();
-    void onPollFinished(const QString &result);
-    void onInterruptCurrentClicked();
     void onNewTabClicked();
-    void onTabCloseRequested(int index);
     void updateCurrentControls();
 
 private:
-    enum class CommandKind { Submit, Approve, Decline, Interrupt };
+    class ComposerButton;
+    class Transcript;
+
+    struct Prompt
+    {
+        QString text;
+        RVA address;
+        bool useTools;
+    };
 
     struct TaskView
     {
+        ~TaskView();
+
         int taskId = 0;
+        int continuationTaskId = 0;
+        bool continuationUsesTools = false;
+        bool external = false;
         bool finished = false;
+        bool ownsFrontendTools = false;
+        bool yolo = false;
+        bool hasTranscript = false;
+        quint64 submittedToolSequence = 0;
+        quint64 pendingToolSequence = 0;
         QString title;
-        QString kind;
         QString state;
+        QString draft;
+        RVA draftAddress = RVA_INVALID;
+        quint64 nextMessageId = 1;
+        quint64 titleMessageId = 0;
+        quint64 contextRevision = 0;
+        quint64 submittedContextRevision = 0;
+        quint64 continuationRevision = 0;
+        QString assistantOutput;
+        QMap<quint64, QJsonObject> history;
         QString lastOutput;
         QString lastError;
         QString lastPendingToolCall;
-        QString transcript;
+        QQueue<Prompt> queuedPrompts;
         QString pendingTool;
         QString pendingToolArgs;
+        QJsonObject context;
+        QJsonArray instructions;
+        QString binaryInfo;
+        QString functionCount;
+        QString actionError;
+        CommandProcess *shellProcess = nullptr;
         QWidget *page = nullptr;
+        QStackedWidget *tabSlot = nullptr;
+        QLabel *tabIcon = nullptr;
+        QToolButton *tabClose = nullptr;
         QLabel *statusLabel = nullptr;
-        QTextBrowser *outputBrowser = nullptr;
+        Transcript *transcript = nullptr;
         QWidget *approvalPanel = nullptr;
         QLabel *approvalLabel = nullptr;
         QPlainTextEdit *approvalDetails = nullptr;
-        QPushButton *approveButton = nullptr;
         QPushButton *declineButton = nullptr;
-        QPushButton *approvalInterruptButton = nullptr;
+        QPushButton *approveButton = nullptr;
     };
 
     void setupUI();
-    void ensureAsyncConfig();
-    void executeCommand(
-        const QString &command, TaskView *view, CommandKind kind, const QString &prompt = QString());
-    void handleCommandFinished(
-        const QString &result,
-        TaskView *view,
-        CommandKind kind,
-        const QString &prompt,
-        const QString &command);
     void updateAvailability();
-    QString buildPromptCommand(const QString &input) const;
+    void updateDraft();
+    void updatePromptContext();
     void reloadQueryPrompts();
     void updateQueryPromptCompletion();
     void applyQueryPromptCompletion(const QString &completion);
     void hideQueryPromptCompletion();
 
-    TaskView *createTaskTab(const QString &title = QString());
+    TaskView *createTaskTab(const QString &title = QString(), bool select = true);
     TaskView *currentTaskView() const;
     void closeTaskTab(TaskView *view);
+    void resetTurn(TaskView *view);
+    void submitPrompt(TaskView *view, const Prompt &prompt);
+    void submitCommand(TaskView *view, const QString &input);
+    void finishCommand(TaskView *view, const QString &name, const QString &output);
+    void scheduleQueuedPrompt(TaskView *view);
+    void recordContinuation(TaskView *view);
+    quint64 appendUserMessage(TaskView *view, const QString &text);
+    void deleteMessage(TaskView *view, quint64 id);
     void attachTaskId(TaskView *view, int taskId);
     void updateTaskFromJson(const QJsonObject &task);
     void updateTaskStatus(TaskView *view, int age = -1, int steps = -1);
     void updateTaskTabTitle(TaskView *view);
+    void updateTabCloseButtons(int hoveredIndex);
     void appendMarkdown(TaskView *view, const QString &markdown);
-    void renderTask(TaskView *view);
+    void appendAssistant(TaskView *view, const QString &output, const QString &finalReply = {});
     void updateApprovalPanel(TaskView *view);
-    void approveTask(TaskView *view);
-    void declineTask(TaskView *view);
+    void captureContext(TaskView *view, RVA address);
+    QString frontendToolResult(const TaskView &view) const;
+    void answerFrontendTool(TaskView *view, quint64 sequence);
+    void reviewTask(TaskView *view, bool approve);
     void interruptTask(TaskView *view);
+    bool runTaskAction(TaskView *view, const QString &command, const QString &expected);
 
     QTabWidget *tabWidget = nullptr;
+    QWidget *newConversationPage = nullptr;
     QLineEdit *inputLineEdit = nullptr;
-    QCheckBox *autoModeCheckBox = nullptr;
-    QPushButton *sendButton = nullptr;
-    QPushButton *interruptButton = nullptr;
-    QPushButton *newTabButton = nullptr;
-    QPushButton *settingsButton = nullptr;
+    QAction *toolsAction = nullptr;
+    QAction *yoloAction = nullptr;
+    QAction *settingsAction = nullptr;
+    QAction *loadPluginAction = nullptr;
+    QAction *clearQueueAction = nullptr;
+    QLabel *queueLabel = nullptr;
+    QPushButton *contextButton = nullptr;
+    ComposerButton *optionsButton = nullptr;
+    ComposerButton *sendButton = nullptr;
+    ComposerButton *followUpButton = nullptr;
     QCompleter *queryPromptCompleter = nullptr;
     QStandardItemModel *queryPromptModel = nullptr;
     QTimer *pollTimer = nullptr;
     QHash<int, TaskView *> taskById;
     QHash<QWidget *, TaskView *> taskByPage;
     QList<TaskView *> taskViews;
+    QSet<int> dismissedTaskIds;
     int nextUntitledTab = 1;
     bool r2aiAvailable = false;
+    bool frontendToolsAvailable = false;
+    bool yoloAvailable = false;
+    bool continuationAvailable = false;
     bool pollInProgress = false;
     bool actionInProgress = false;
     bool queryPromptCompletionActive = false;

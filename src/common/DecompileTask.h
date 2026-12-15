@@ -5,7 +5,10 @@
 #include "common/Decompiler.h"
 #include "core/IaitoCommon.h"
 
-#include <signal.h>
+#include <atomic>
+#include <QPointer>
+
+class DecompileRequestQueue;
 
 class DecompileTask : public AsyncTask
 {
@@ -17,16 +20,18 @@ public:
 
     void interrupt() override;
 
-    RCodeMeta *getCode() { return code; }
+    RCodeMeta *takeCode();
 
 protected:
     void runTask() override;
 
 private:
-    Decompiler *decompiler;
+    friend class DecompileRequestQueue;
+
+    QPointer<Decompiler> decompiler;
     RVA addr;
     RCodeMeta *code;
-    bool loopInterrupted = false;
+    std::atomic_bool cancelRequested = false;
 };
 
 #endif // DECOMPILETASK_H
