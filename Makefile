@@ -90,11 +90,9 @@ install-man:
 	mkdir -p "${DESTDIR}${MANDIR}/man1"
 	for FILE in src/*.1 ; do ${INSTALL_MAN} "$$FILE" "${DESTDIR}${MANDIR}/man1" ; done
 
-install: build
+install: iaito
 ifeq ($(shell uname),Darwin)
-	rm -rf $(DESTDIR)/Applications/iaito.app
-	mkdir -p $(DESTDIR)/Applications
-	cp -rf build/iaito.app $(DESTDIR)/Applications/iaito.app
+	sh scripts/install-bundle.sh build/iaito.app "$(DESTDIR)/Applications/iaito.app"
 	mkdir -p $(DESTDIR)/$(PREFIX)/bin
 	ln -fs  '/Applications/iaito.app/Contents/MacOS/iaito' $(DESTDIR)/$(PREFIX)'/bin/iaito'
 else
@@ -115,15 +113,13 @@ endif
 	rm -f "${DESTDIR}$(MANDIR)/man1/iaito.1"
 	-$(MAKE) uninstall-deeplink
 
-user-install: build
+user-install: iaito
 ifeq ($(shell uname),Darwin)
-	rm -rf "$(USER_BUNDLE)"
-	mkdir -p "$(HOME)/Applications"
-	cp -rf build/iaito.app "$(USER_BUNDLE)"
+	sh scripts/install-bundle.sh build/iaito.app "$(USER_BUNDLE)"
 else
 	$(MAKE) -C build install INSTALL_ROOT=/ PREFIX=${HOME}/.local
 endif
-	$(MAKE) install-man DESTDIR=/ PREFIX=${HOME}/.local MANDIR=${HOME}/.local/share/man
+	$(MAKE) install-man DESTDIR=/ PREFIX="$(HOME)/.local" MANDIR="$(HOME)/.local/share/man"
 ifeq ($(shell uname),Darwin)
 	sh scripts/deeplink/register.sh "$(USER_BUNDLE)"
 else
