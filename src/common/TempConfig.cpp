@@ -9,42 +9,37 @@ TempConfig::~TempConfig()
     }
 }
 
-TempConfig &TempConfig::set(const QString &key, const QString &value)
+void TempConfig::rememberOriginal(const QString &key)
 {
     if (!resetValues.contains(key)) {
         resetValues[key] = Core()->getConfig(key);
     }
+}
 
+TempConfig &TempConfig::set(const QString &key, const QString &value)
+{
+    rememberOriginal(key);
     Core()->setConfig(key, value);
     return *this;
 }
 
 TempConfig &TempConfig::set(const QString &key, const char *value)
 {
-    if (!resetValues.contains(key)) {
-        resetValues[key] = Core()->getConfig(key);
-    }
-
+    rememberOriginal(key);
     Core()->setConfig(key, value);
     return *this;
 }
 
 TempConfig &TempConfig::set(const QString &key, int value)
 {
-    if (!resetValues.contains(key)) {
-        resetValues[key] = Core()->getConfig(key);
-    }
-
+    rememberOriginal(key);
     Core()->setConfig(key, value);
     return *this;
 }
 
 TempConfig &TempConfig::set(const QString &key, bool value)
 {
-    if (!resetValues.contains(key)) {
-        resetValues[key] = Core()->getConfig(key);
-    }
-
+    rememberOriginal(key);
     Core()->setConfig(key, value);
     return *this;
 }

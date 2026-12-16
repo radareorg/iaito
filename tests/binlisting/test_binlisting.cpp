@@ -1,4 +1,5 @@
 #include "common/NameListModel.h"
+#include "common/TempConfig.h"
 #include "core/Iaito.h"
 #include "widgets/ClassesWidget.h"
 #include "widgets/FunctionsWidget.h"
@@ -62,6 +63,23 @@ private slots:
         filter.setPinnedOnly(false);
         QCOMPARE(filter.rowCount(), 10);
         QCOMPARE(resets.count(), 2);
+    }
+
+    void nestedConfigRestoresFirstValue()
+    {
+        const QString key = QStringLiteral("asm.bytes");
+        const QString original = Core()->getConfig(key);
+        {
+            TempConfig outer;
+            outer.set(key, false).set(key, "true");
+            {
+                TempConfig inner;
+                inner.set(key, 0).set(key, QStringLiteral("false"));
+                QCOMPARE(Core()->getConfig(key), QStringLiteral("false"));
+            }
+            QCOMPARE(Core()->getConfig(key), QStringLiteral("true"));
+        }
+        QCOMPARE(Core()->getConfig(key), original);
     }
 
     void importOrder()

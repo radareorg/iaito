@@ -37,6 +37,7 @@ public:
     TempConfig &set(const QString &key, bool value);
 
 private:
+    void rememberOriginal(const QString &key);
     TempConfig(const TempConfig &) = delete;
     TempConfig &operator=(const TempConfig &) = delete;
     QMap<QString, QString> resetValues;
