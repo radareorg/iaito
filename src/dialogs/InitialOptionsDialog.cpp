@@ -27,7 +27,6 @@
 #include <QVBoxLayout>
 #include <QtMath>
 
-#include "common/AnalTask.h"
 #include "common/Helpers.h"
 #include "common/ResponsiveDialog.h"
 #include "core/Iaito.h"

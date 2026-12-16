@@ -221,7 +221,6 @@ SOURCES += \
     common/MdHighlighter.cpp \
     common/Markdown.cpp \
     common/DirectionalComboBox.cpp \
-    common/AnalTask.cpp \
     dialogs/settings/AsmOptionsWidget.cpp \
     dialogs/settings/MetadataOptionsWidget.cpp \
     dialogs/FortuneDialog.cpp \
@@ -321,7 +320,6 @@ SOURCES += \
     dialogs/settings/DebugOptionsWidget.cpp \
     dialogs/settings/WebserverOptionsWidget.cpp \
     dialogs/settings/SamplesOptionsWidget.cpp \
-    dialogs/settings/PluginsOptionsWidget.cpp \
     widgets/BreakpointWidget.cpp \
     dialogs/BreakpointsDialog.cpp \
     dialogs/AttachProcDialog.cpp \
@@ -444,7 +442,6 @@ HEADERS  += \
     common/MdHighlighter.h \
     common/Markdown.h \
     common/DirectionalComboBox.h \
-    common/AnalTask.h \
     dialogs/AboutDialog.h \
     dialogs/AddressSpaceManagerDialog.h \
     dialogs/settings/AsmOptionsWidget.h \
@@ -562,7 +559,6 @@ HEADERS  += \
     dialogs/settings/DebugOptionsWidget.h \
     dialogs/settings/WebserverOptionsWidget.h \
     dialogs/settings/SamplesOptionsWidget.h \
-    dialogs/settings/PluginsOptionsWidget.h \
     widgets/BreakpointWidget.h \
     dialogs/BreakpointsDialog.h \
     dialogs/AttachProcDialog.h \

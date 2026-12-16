@@ -13,7 +13,6 @@
 #include "WebserverOptionsWidget.h"
 
 #include "../ScriptManagerWidget.h"
-#include "PluginsOptionsWidget.h"
 
 #include "SettingCategory.h"
 
@@ -43,11 +42,7 @@ SettingsDialog::SettingsDialog(QWidget *parent)
         {tr("Metadata"), new MetadataOptionsWidget(this), QIcon(":/img/icons/cog_light.svg")},
         {tr("Graph"), new GraphOptionsWidget(this), QIcon(":/img/icons/graph.svg")},
         {tr("Debug"), new DebugOptionsWidget(this), QIcon(":/img/icons/bug.svg")},
-        {// we must deprecate all the iaito plugins, just use r2 ones
-         tr("Plugins"),
-         // new PluginsOptionsWidget(this),
-         pluginsDialog,
-         QIcon(":/img/icons/plugins.svg")},
+        {tr("Plugins"), pluginsDialog, QIcon(":/img/icons/plugins.svg")},
         {tr("Scripts"), scripts, QIcon(":/img/icons/initialization.svg")},
         {tr("Analysis"), new AnalOptionsWidget(this), QIcon(":/img/icons/cog_light.svg")},
         {tr("Shortcuts"), shortcutsOptions, QIcon(":/img/icons/download_black.svg")},
