@@ -851,30 +851,6 @@ QString classdumpFileExtension(const QString &language)
     return QStringLiteral("txt");
 }
 
-QStringList classdumpLanguages()
-{
-    QStringList languages;
-    const QString output = Core()->cmdRaw("iccl").trimmed();
-    if (!output.contains(QStringLiteral("invalid"), Qt::CaseInsensitive)
-        && !output.contains(QStringLiteral("unknown"), Qt::CaseInsensitive)
-        && !output.contains(QStringLiteral("0x"), Qt::CaseInsensitive)
-        && !output.contains(QLatin1Char('{')) && !output.contains(QLatin1Char(';'))) {
-        static const QRegularExpression languagePattern(QStringLiteral("^[A-Za-z0-9_+.-]+$"));
-        for (const QString &line :
-             output.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts)) {
-            const QString language = line.trimmed();
-            if (languagePattern.match(language).hasMatch() && !language.startsWith(QLatin1Char('-'))
-                && !languages.contains(language)) {
-                languages << language;
-            }
-        }
-    }
-    if (languages.isEmpty()) {
-        languages << QStringLiteral("cxx") << QStringLiteral("java") << QStringLiteral("swift");
-    }
-    return languages;
-}
-
 QString buildAnalyzePluginStatusText(
     const QString &name, const QString &args, const QString &description)
 {
@@ -4817,7 +4793,7 @@ void MainWindow::on_actionExportClassdump_triggered()
 {
     QStringList filters;
     QMap<QString, QString> languageByFilter;
-    for (const QString &language : classdumpLanguages()) {
+    for (const QString &language : Core()->classdumpLanguages()) {
         const QString extension = classdumpFileExtension(language);
         const QString filter = tr("%1 class dump (*.%2)").arg(language, extension);
         filters << filter;

@@ -7,30 +7,6 @@
 
 namespace {
 
-QStringList classdumpLanguages()
-{
-    QStringList languages;
-    const QString output = Core()->cmdRaw("iccl").trimmed();
-    if (!output.contains(QStringLiteral("invalid"), Qt::CaseInsensitive)
-        && !output.contains(QStringLiteral("unknown"), Qt::CaseInsensitive)
-        && !output.contains(QStringLiteral("0x"), Qt::CaseInsensitive)
-        && !output.contains(QLatin1Char('{')) && !output.contains(QLatin1Char(';'))) {
-        static const QRegularExpression languagePattern(QStringLiteral("^[A-Za-z0-9_+.-]+$"));
-        for (const QString &line :
-             output.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts)) {
-            const QString language = line.trimmed();
-            if (languagePattern.match(language).hasMatch() && !language.startsWith(QLatin1Char('-'))
-                && !languages.contains(language)) {
-                languages << language;
-            }
-        }
-    }
-    if (languages.isEmpty()) {
-        languages << QStringLiteral("cxx") << QStringLiteral("java") << QStringLiteral("swift");
-    }
-    return languages;
-}
-
 QList<InterfaceEntry> parseClassdump(const QString &language, const QString &classdump)
 {
     QList<InterfaceEntry> entries;
@@ -190,7 +166,7 @@ InterfacesWidget::~InterfacesWidget()
 void InterfacesWidget::refreshInterfaces()
 {
     QList<InterfaceEntry> newEntries;
-    for (const QString &language : classdumpLanguages()) {
+    for (const QString &language : Core()->classdumpLanguages()) {
         newEntries.append(
             parseClassdump(language, Core()->cmd(QStringLiteral("icc %1").arg(language))));
     }

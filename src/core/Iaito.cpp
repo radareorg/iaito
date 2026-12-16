@@ -620,6 +620,30 @@ bool IaitoCore::cmdRaw0(const QString &s)
     return core_->rc == 0;
 }
 
+QStringList IaitoCore::classdumpLanguages()
+{
+    QStringList languages;
+    const QString output = cmdRaw("iccl").trimmed();
+    if (!output.contains(QStringLiteral("invalid"), Qt::CaseInsensitive)
+        && !output.contains(QStringLiteral("unknown"), Qt::CaseInsensitive)
+        && !output.contains(QStringLiteral("0x"), Qt::CaseInsensitive)
+        && !output.contains(QLatin1Char('{')) && !output.contains(QLatin1Char(';'))) {
+        static const QRegularExpression languagePattern(QStringLiteral("^[A-Za-z0-9_+.-]+$"));
+        for (const QString &line :
+             output.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts)) {
+            const QString language = line.trimmed();
+            if (languagePattern.match(language).hasMatch() && !language.startsWith(QLatin1Char('-'))
+                && !languages.contains(language)) {
+                languages << language;
+            }
+        }
+    }
+    if (languages.isEmpty()) {
+        languages << QStringLiteral("cxx") << QStringLiteral("java") << QStringLiteral("swift");
+    }
+    return languages;
+}
+
 QString IaitoCore::cmdRaw(const char *rcmd)
 {
     QString res;
