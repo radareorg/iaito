@@ -188,6 +188,7 @@ SOURCES += \
     common/ExceptionInfo.cpp \
     widgets/ExceptionBar.cpp \
     Main.cpp \
+    core/GuiCorePlugin.cpp \
     core/Iaito.cpp \
     core/FilesystemEvidence.cpp \
     core/FilesystemSearch.cpp \
@@ -415,6 +416,7 @@ HEADERS  += \
     common/ExceptionInfo.h \
     widgets/ExceptionBar.h \
     common/R2Shims.h \
+    core/GuiCorePlugin.h \
     core/Iaito.h \
     core/IaitoCommon.h \
     core/IaitoDescriptions.h \

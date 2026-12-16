@@ -1,4 +1,5 @@
-#include "GuiCorePlugin.cpp"
+#include "GuiCorePlugin.h"
+#include "IaitoApplication.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QJsonArray>
@@ -319,7 +320,7 @@ void IaitoCore::initialize(bool loadPlugins)
     if (getConfigi("cfg.plugins")) {
         r_core_loadlibs(this->core_, R_CORE_LOADLIBS_ALL, nullptr);
     }
-    r_lib_open_ptr(this->core_->lib, "uiaito", this, &uiaito_radare_plugin);
+    registerGuiCorePlugin(this);
     // IMPLICIT r_bin_iobind (core_->bin, core_->io);
 
     // Otherwise r2 may ask the user for input and Iaito would freeze

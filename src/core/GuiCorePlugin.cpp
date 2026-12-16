@@ -1,3 +1,4 @@
+#include "GuiCorePlugin.h"
 #include "Iaito.h"
 #include "IaitoApplication.h"
 #include "common/Radare2Compat.h"
@@ -185,23 +186,7 @@ static bool r2plugin_ui_call(RCorePluginSession *cps, const char *input)
     return false;
 }
 
-extern "C" {
-// Plugin Definition Info
-RCorePlugin r_core_plugin_uiaito = {
-#if 0
-		// when not supported by the compiler
-		{
-			(char *)"ui",
-			(char *)"Interact with iaito UI from the r2 shell",
-			(char *)"pancake",
-			(char *)"0.1",
-			(char *)"LGPL3",
-			R_PLUGIN_STATUS_BASIC,
-		},
-		r_cmd_anal_call,
-		NULL,
-		NULL,
-#else
+static RCorePlugin r_core_plugin_uiaito = {
     .meta =
         {
             .name = (char *)"ui",
@@ -209,7 +194,6 @@ RCorePlugin r_core_plugin_uiaito = {
             .license = (char *)"LGPL3",
         },
     .call = r2plugin_ui_call,
-#endif
 };
 
 static RLibStruct uiaito_radare_plugin
@@ -218,4 +202,8 @@ static RLibStruct uiaito_radare_plugin
        .version = R2_VERSION,
        .pkgname = "uiaito",
        .abiversion = R2_ABIVERSION};
+
+void registerGuiCorePlugin(IaitoCore *core)
+{
+    r_lib_open_ptr(core->core_->lib, "uiaito", core, &uiaito_radare_plugin);
 }
