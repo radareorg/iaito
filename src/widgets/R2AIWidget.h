@@ -2,6 +2,7 @@
 #define R2AIWIDGET_H
 
 #include "IaitoDockWidget.h"
+#include "common/R2AiConnection.h"
 
 #include <QHash>
 #include <QJsonArray>
@@ -61,6 +62,7 @@ private:
         QString text;
         RVA address;
         bool useTools;
+        bool attachFunction;
     };
 
     struct TaskView
@@ -70,6 +72,8 @@ private:
         int taskId = 0;
         int continuationTaskId = 0;
         bool continuationUsesTools = false;
+        R2AiConnection connection;
+        bool toolsEnabled = true;
         bool external = false;
         bool finished = false;
         bool ownsFrontendTools = false;
@@ -105,6 +109,11 @@ private:
         QLabel *tabIcon = nullptr;
         QToolButton *tabClose = nullptr;
         QLabel *statusLabel = nullptr;
+        QWidget *welcome = nullptr;
+        QLabel *welcomeLogo = nullptr;
+        QLabel *welcomeText = nullptr;
+        QPushButton *setupButton = nullptr;
+        QPushButton *exampleButton = nullptr;
         Transcript *transcript = nullptr;
         QWidget *approvalPanel = nullptr;
         QLabel *approvalLabel = nullptr;
@@ -115,6 +124,10 @@ private:
 
     void setupUI();
     void updateAvailability();
+    void openSettings(bool chooseAgent);
+    void updateConnection();
+    void setupWelcome(TaskView *view);
+    bool toolsAvailable() const;
     void updateDraft();
     void updatePromptContext();
     void reloadQueryPrompts();
@@ -151,7 +164,10 @@ private:
     QTabWidget *tabWidget = nullptr;
     QWidget *newConversationPage = nullptr;
     QLineEdit *inputLineEdit = nullptr;
+    QToolButton *connectionButton = nullptr;
+    QToolButton *toolsButton = nullptr;
     QAction *toolsAction = nullptr;
+    QAction *attachFunctionAction = nullptr;
     QAction *yoloAction = nullptr;
     QAction *settingsAction = nullptr;
     QAction *loadPluginAction = nullptr;
@@ -171,6 +187,8 @@ private:
     int nextUntitledTab = 1;
     bool r2aiAvailable = false;
     bool frontendToolsAvailable = false;
+    bool commandToolAvailable = false;
+    R2AiConnection connection;
     bool yoloAvailable = false;
     bool continuationAvailable = false;
     bool pollInProgress = false;

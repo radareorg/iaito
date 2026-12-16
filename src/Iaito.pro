@@ -373,6 +373,7 @@ SOURCES += \
     common/R2SourceDecompiler.cpp \
     common/R2pdcCmdDecompiler.cpp \
     common/R2DecaiDecompiler.cpp \
+    common/R2AiConnection.cpp \
     common/R2AiDecompiler.cpp \
     common/R2AnotesDecompiler.cpp \
     common/R2HermesDecompiler.cpp \
@@ -613,6 +614,7 @@ HEADERS  += \
     common/R2SleighDecompiler.h \
     common/R2JadxDecompiler.h \
     common/R2DecaiDecompiler.h \
+    common/R2AiConnection.h \
     common/R2AiDecompiler.h \
     common/R2AnotesDecompiler.h \
     common/R2HermesDecompiler.h \

@@ -5,8 +5,12 @@
 #include <QList>
 
 class QComboBox;
+class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
+class QPushButton;
+class QRadioButton;
+class QSpinBox;
 class QTabWidget;
 
 class R2AiSettingsDialog : public QDialog
@@ -14,7 +18,7 @@ class R2AiSettingsDialog : public QDialog
     Q_OBJECT
 
 public:
-    explicit R2AiSettingsDialog(QWidget *parent);
+    explicit R2AiSettingsDialog(QWidget *parent, bool chooseAgent = false);
 
 private:
     struct FileEditor
@@ -23,6 +27,10 @@ private:
         QPlainTextEdit *editor;
     };
 
+    void addConnectionTab(bool chooseAgent);
+    QWidget *createAgentPage();
+    QWidget *createModelPage(QStringList providers);
+    void updateAgentStatus();
     void addFileTab(const QString &title, const char *path, const QString &description);
     void editApiKey();
     void save();
@@ -30,6 +38,12 @@ private:
     bool saveFile(const QString &path, const QString &contents, bool privateFile = false);
 
     QTabWidget *tabs;
+    QRadioButton *agentMode;
+    QComboBox *agent;
+    QLineEdit *command;
+    QSpinBox *timeout;
+    QLabel *agentStatus;
+    QPushButton *saveButton;
     QComboBox *provider;
     QLineEdit *model;
     QLineEdit *baseUrl;

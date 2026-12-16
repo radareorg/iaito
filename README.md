@@ -59,6 +59,27 @@ used by iaito. Restart iaito with radare2 plugins enabled and select **r2sleigh*
 in the Decompiler dock. The dock uses the plugin's annotated output for
 syntax highlighting and address navigation.
 
+### AI chat with r2ai
+
+Install the [r2ai plugin](https://github.com/radareorg/r2ai/blob/master/doc/onboard.md)
+with `r2pm -Uci r2ai`. Open **Tools → AI Panel** with radare2 plugins enabled.
+If needed, click **Load r2ai**.
+
+On macOS or Linux, choose **Set up an ACP agent**. Select pmai, OpenCode,
+Codex, Claude, or a custom ACP command. Follow the terminal setup instructions
+to sign in and choose a model in the agent. Use **Browse** if iaito cannot
+find the executable. Click **Save**, then **Try a prompt** and press Enter.
+For an HTTP provider, choose **Direct model** in AI settings instead.
+
+The button below the prompt shows the chat’s connection and opens settings.
+Changes are saved in `~/.config/r2ai/rc`. Existing tabs keep their connection.
+Use **+** in the tab bar for a fresh conversation.
+
+In an ACP chat, use **+ → Attach current function** beside the prompt to
+send the function with your question. Agents that support MCP over HTTP can
+request commands in the open radare2 session when **r2cmd** is on. Review
+each command in the panel. The agent manages its other tools and permissions.
+
 ## Source Builds
 
 ### Dependencies

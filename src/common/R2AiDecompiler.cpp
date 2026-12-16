@@ -1,6 +1,7 @@
 #include "R2AiDecompiler.h"
 #include "CodeMetaRange.h"
 #include "Iaito.h"
+#include "R2AiConnection.h"
 #include "TempConfig.h"
 
 #include <QJsonArray>
@@ -268,14 +269,18 @@ QString R2AiDecompiler::cacheKeyForAddr(RVA addr) const
     if (functionAddr == RVA_INVALID) {
         functionAddr = addr;
     }
-    return QStringLiteral("%1|%2|%3|%4|%5|%6|%7")
-        .arg(RAddressString(functionAddr))
-        .arg(Core()->getConfig(QStringLiteral("r2ai.api")))
-        .arg(Core()->getConfig(QStringLiteral("r2ai.model")))
-        .arg(Core()->getConfig(QStringLiteral("r2ai.prompt")))
-        .arg(Core()->getConfig(QStringLiteral("r2ai.cmds")))
-        .arg(Core()->getConfig(QStringLiteral("r2ai.lang")))
-        .arg(Core()->getConfig(QStringLiteral("r2ai.system")));
+    const auto connection = R2AiConnection::current();
+    return QStringList{
+        RAddressString(functionAddr),
+        connection.provider,
+        connection.agentCommand,
+        connection.model,
+        connection.baseUrl,
+        Core()->getConfig("r2ai.prompt"),
+        Core()->getConfig("r2ai.cmds"),
+        Core()->getConfig("r2ai.lang"),
+        Core()->getConfig("r2ai.system")}
+        .join(QLatin1Char('|'));
 }
 
 QString R2AiDecompiler::commandAt(RVA addr) const
@@ -343,6 +348,9 @@ void R2AiDecompiler::decompileAt(RVA addr)
         config.set("r2ai.async", true).set("r2ai.auto.yolo", false);
         if (!Core()->getConfig("r2ai.async.tools").isNull()) {
             config.set("r2ai.async.tools", "[]");
+        }
+        if (!Core()->getConfig("r2ai.async.r2cmd").isNull()) {
+            config.set("r2ai.async.r2cmd", false);
         }
         result = Core()->cmd(commandAt(functionAddr));
     }

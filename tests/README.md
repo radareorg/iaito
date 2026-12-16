@@ -38,6 +38,7 @@ The following suites cover additional core and widget behavior:
 | `mobilemainwindow` | Mobile menus, address entry, panel grids, sidebar selection and single-tap seeking, rotation, edge swipes, opening files and layout recovery |
 | `namelist` | Name hierarchies, sorting, filtering, selection, and shared controls |
 | `package_manager` | Package filters, selection, and commands using a fake r2pm |
+| `r2ai` | Agent setup, saved settings, conversation continuity, function attachments, and command review |
 | `responsivedialogs` | Dialog sizing, action visibility, scrolling, reflow, and generated version labels |
 | `switchtables` | Switch discovery, case values and ASCII, filtering, navigation, editing, and refresh |
 
@@ -49,6 +50,12 @@ points to `hexpat.r2.js`; see [its README](hexpat/README.md).
 points to the r2sleigh core plugin; cancelling its decompilation also needs
 `IAITO_TEST_R2SLEIGH_BINARY`, a binary whose `main` takes seconds to decompile,
 such as radare2's `test/bins/elf/bash`.
+
+The `r2ai` suite runs its integration tests when `IAITO_TEST_R2AI_PLUGIN` points
+to an ACP-capable r2ai core plugin. They use a temporary home directory, a
+local Python 3 agent, and a loopback connection for the command review test.
+No provider credentials are needed. Set `IAITO_AI_SCREENSHOTS` to an existing
+directory to capture the panel and settings dialog.
 
 To save the optional name-list rendering screenshots, set
 `IAITO_NAMELIST_SCREENSHOTS` to an existing output directory.
