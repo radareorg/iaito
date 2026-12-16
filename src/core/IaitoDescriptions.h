@@ -27,14 +27,6 @@ struct FunctionDescription
     QString pin;
     RVA edges = 0;
     RVA stackframe = 0;
-
-    bool contains(RAnal *anal, RVA addr) const
-    {
-        return r_anal_get_functions_in(anal, addr) != nullptr;
-        // TODO: this is not exactly correct in edge cases.
-        // r_anal_function_contains() does it right.
-        // return addr >= offset && addr < offset + linearSize;
-    }
 };
 
 struct ImportDescription

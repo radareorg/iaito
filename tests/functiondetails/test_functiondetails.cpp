@@ -1,3 +1,4 @@
+#include "widgets/FunctionsWidget.h"
 #include "common/Configuration.h"
 #include "dialogs/FunctionDetailsDialog.h"
 #include "menus/AddressableItemContextMenu.h"
@@ -73,6 +74,29 @@ private slots:
         Core()->cmdRawAt("'afs int second(int arg1);", 64);
         Core()->cmdRawAt("afia=", 64);
         Core()->seek(0x100);
+    }
+
+    void highlightFollowsSeek()
+    {
+        auto functions = Core()->getAllFunctions();
+        QSet<RVA> imports;
+        RVA main = RVA_INVALID;
+        QFont normal;
+        normal.setBold(false);
+        QFont bold = normal;
+        bold.setBold(true);
+        FunctionModel model(&functions, &imports, &main, false, normal, bold);
+        for (RVA seek : {4, 68, 256}) {
+            Core()->seek(seek);
+            int highlighted = 0;
+            for (int i = 0; i < model.rowCount(); ++i) {
+                if (model.index(i, 0).data(Qt::FontRole).value<QFont>().bold()) {
+                    QCOMPARE(functions.at(i).offset, seek == 4 ? RVA(0) : RVA(64));
+                    ++highlighted;
+                }
+            }
+            QCOMPARE(highlighted, seek == 256 ? 0 : 1);
+        }
     }
 
     void allInformationAndAttributes()

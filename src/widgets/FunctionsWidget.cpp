@@ -396,24 +396,18 @@ void FunctionModel::seekChanged(RVA)
 
 bool FunctionModel::updateCurrentIndex()
 {
-    int index = -1;
-    RVA offset = 0;
-
-    RVA seek = Core()->getOffset();
-
-    for (int i = 0; i < functions->count(); i++) {
-        const FunctionDescription &function = functions->at(i);
-
-        if (function.contains(Core()->core()->anal, seek) && function.offset >= offset) {
-            offset = function.offset;
-            index = i;
+    const RVA start = Core()->getFunctionStart(Core()->getOffset());
+    int row = -1;
+    if (start != RVA_INVALID) {
+        for (int i = 0; i < functions->size(); ++i) {
+            if (functions->at(i).offset == start) {
+                row = i;
+                break;
+            }
         }
     }
-
-    bool changed = currentIndex != index;
-
-    currentIndex = index;
-
+    const bool changed = currentIndex != row;
+    currentIndex = row;
     return changed;
 }
 
