@@ -21,7 +21,7 @@ class FunctionModel : public AddressableItemModel<>
 private:
     QList<FunctionDescription> *functions;
     QSet<RVA> *importAddresses;
-    ut64 *mainAdress;
+    ut64 *mainAddress;
 
     QFont highlightFont;
     QFont defaultFont;
@@ -58,7 +58,7 @@ public:
     FunctionModel(
         QList<FunctionDescription> *functions,
         QSet<RVA> *importAddresses,
-        ut64 *mainAdress,
+        ut64 *mainAddress,
         bool nested,
         QFont defaultFont,
         QFont highlightFont,
@@ -131,7 +131,7 @@ private:
     QSharedPointer<FunctionsTask> task;
     QList<FunctionDescription> functions;
     QSet<RVA> importAddresses;
-    ut64 mainAdress;
+    RVA mainAddress = RVA_INVALID;
     FunctionModel *functionModel;
     FunctionSortFilterProxyModel *functionProxyModel;
 

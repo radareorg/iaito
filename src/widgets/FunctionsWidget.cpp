@@ -4,6 +4,7 @@
 
 #include "common/FunctionsTask.h"
 #include "common/Helpers.h"
+#include "common/Json.h"
 #include "common/TempConfig.h"
 #include "core/MainWindow.h"
 #include "menus/AddressableItemContextMenu.h"
@@ -38,7 +39,7 @@ static const int kMaxTooltipHighlightsLines = 5;
 FunctionModel::FunctionModel(
     QList<FunctionDescription> *functions,
     QSet<RVA> *importAddresses,
-    ut64 *mainAdress,
+    ut64 *mainAddress,
     bool nested,
     QFont default_font,
     QFont highlight_font,
@@ -46,7 +47,7 @@ FunctionModel::FunctionModel(
     : AddressableItemModel<>(parent)
     , functions(functions)
     , importAddresses(importAddresses)
-    , mainAdress(mainAdress)
+    , mainAddress(mainAddress)
     , highlightFont(highlight_font)
     , defaultFont(default_font)
     , nested(nested)
@@ -108,7 +109,7 @@ bool FunctionModel::functionIsImport(ut64 addr) const
 
 bool FunctionModel::functionIsMain(ut64 addr) const
 {
-    return *mainAdress == addr;
+    return addr != RVA_INVALID && *mainAddress == addr;
 }
 
 QVariant FunctionModel::data(const QModelIndex &index, int role) const
@@ -551,7 +552,7 @@ FunctionsWidget::FunctionsWidget(MainWindow *main)
     highlight_font.setBold(true);
 
     functionModel = new FunctionModel(
-        &functions, &importAddresses, &mainAdress, false, default_font, highlight_font, this);
+        &functions, &importAddresses, &mainAddress, false, default_font, highlight_font, this);
     functionProxyModel = new FunctionSortFilterProxyModel(functionModel, this);
     setModels(functionProxyModel, FunctionModel::NameColumn);
     ui->treeView->sortByColumn(FunctionModel::NameColumn, Qt::AscendingOrder);
@@ -672,7 +673,7 @@ void FunctionsWidget::refreshTree()
         importAddresses.insert(import.plt);
     }
 
-    mainAdress = (ut64) Core()->cmdj("iMj").object()["vaddr"].toInt();
+    mainAddress = JsonValueGetRVA(Core()->cmdj("iMj").object()["vaddr"]);
 
     functionModel->updateCurrentIndex();
     functionModel->endResetModel();
@@ -702,7 +703,7 @@ void FunctionsWidget::refreshTree()
                 importAddresses.insert(import.plt);
             }
 
-            mainAdress = (ut64) Core()->cmdj("iMj").object()["vaddr"].toInt();
+            mainAddress = JsonValueGetRVA(Core()->cmdj("iMj").object()["vaddr"]);
 
             functionModel->updateCurrentIndex();
             functionModel->endResetModel();
