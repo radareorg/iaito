@@ -1,6 +1,7 @@
 -include config.mk
 
 ifeq ($(shell uname),Darwin)
+USER_BUNDLE=$(HOME)/Applications/iaito.app
 BIN=build/iaito.app/Contents/MacOS/iaito
 else
 BIN=build/iaito
@@ -116,17 +117,27 @@ endif
 
 user-install: build
 ifeq ($(shell uname),Darwin)
-	rm -rf ${HOME}/Applications/iaito.app
-	mkdir -p ${HOME}/Applications
-	cp -rf build/iaito.app ${HOME}/Applications/iaito.app
+	rm -rf "$(USER_BUNDLE)"
+	mkdir -p "$(HOME)/Applications"
+	cp -rf build/iaito.app "$(USER_BUNDLE)"
 else
 	$(MAKE) -C build install INSTALL_ROOT=/ PREFIX=${HOME}/.local
 endif
 	$(MAKE) install-man DESTDIR=/ PREFIX=${HOME}/.local MANDIR=${HOME}/.local/share/man
+ifeq ($(shell uname),Darwin)
+	sh scripts/deeplink/register.sh "$(USER_BUNDLE)"
+else
 	$(MAKE) install-deeplink
+endif
 
 user-uninstall:
+ifeq ($(shell uname),Darwin)
+	rm -rf "$(USER_BUNDLE)"
+	rm -f "$(HOME)/.local/share/man/man1/iaito.1"
+	-$(MAKE) uninstall-deeplink
+else
 	$(MAKE) uninstall DESTDIR=/ PREFIX=${HOME}/.local MANDIR=${HOME}/.local/share/man
+endif
 
 ifneq ($(shell uname),Darwin)
 run: install-desktop-user
