@@ -1,3 +1,5 @@
+#include "common/CodeMetaRange.h"
+#include "common/Decompiler.h"
 #include "common/Configuration.h"
 #include "common/DecompilerHighlighter.h"
 #include "common/IaitoSeekable.h"
@@ -132,6 +134,33 @@ class DecompilerColumnTests : public QObject
     }
 
 private slots:
+    void annotatedCopyOutlivesSource()
+    {
+        RCodeMeta *empty = copyCodeMeta(nullptr);
+        QCOMPARE(QByteArray(empty->code), QByteArray());
+        r_codemeta_free(empty);
+
+        RCodeMeta *source = r_codemeta_new("first();");
+        auto *offset = r_codemeta_item_new();
+        offset->type = R_CODEMETA_TYPE_OFFSET;
+        offset->start = 0;
+        offset->end = 5;
+        offset->offset.offset = 42;
+        addCodeMetaItem(source, offset);
+        RCodeMeta *copy = copyCodeMeta(source);
+        r_codemeta_free(source);
+        QCOMPARE(QByteArray(copy->code), QByteArray("first();"));
+#if R2_ABIVERSION >= 40
+        auto *item = R_VEC_START_ITER(&copy->annotations);
+        QVERIFY(item != R_VEC_END_ITER(&copy->annotations));
+#else
+        auto *item = static_cast<RCodeMetaItem *>(r_vector_at(&copy->annotations, 0));
+#endif
+        QVERIFY(item);
+        QCOMPARE(item->offset.offset, RVA(42));
+        r_codemeta_free(copy);
+    }
+
     void initTestCase()
     {
         QCoreApplication::setOrganizationName("iaito-tests");

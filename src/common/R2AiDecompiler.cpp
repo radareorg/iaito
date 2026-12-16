@@ -68,32 +68,6 @@ void setCodeString(RCodeMeta *code, const QString &text)
     code->code = strdup(bytes.constData());
 }
 
-RCodeMeta *copyCodeMeta(RCodeMeta *source)
-{
-    RCodeMeta *copy = r_codemeta_new("");
-    free(copy->code);
-    copy->code = strdup(source && source->code ? source->code : "");
-    if (!source) {
-        return copy;
-    }
-
-#if R2_ABIVERSION >= 40
-    RCodeMetaItem *oldItem;
-    R_VEC_FOREACH(&source->annotations, oldItem)
-    {
-#else
-    void *iter;
-    r_vector_foreach(&source->annotations, iter)
-    {
-        RCodeMetaItem *oldItem = reinterpret_cast<RCodeMetaItem *>(iter);
-#endif
-        RCodeMetaItem *newItem = r_codemeta_item_new();
-        r_codemeta_item_copy(newItem, oldItem);
-        addCodeMetaItem(copy, newItem);
-    }
-    return copy;
-}
-
 void addOffsetAnnotation(RCodeMeta *code, size_t start, size_t end, RVA offset)
 {
     if (!code || offset == RVA_INVALID || end <= start) {

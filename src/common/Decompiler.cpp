@@ -8,6 +8,30 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 
+RCodeMeta *copyCodeMeta(RCodeMeta *source)
+{
+    RCodeMeta *copy = r_codemeta_new(source && source->code ? source->code : "");
+    if (!source) {
+        return copy;
+    }
+
+#if R2_ABIVERSION >= 40
+    RCodeMetaItem *oldItem;
+    R_VEC_FOREACH(&source->annotations, oldItem)
+    {
+#else
+    void *iter;
+    r_vector_foreach(&source->annotations, iter)
+    {
+        RCodeMetaItem *oldItem = reinterpret_cast<RCodeMetaItem *>(iter);
+#endif
+        RCodeMetaItem *newItem = r_codemeta_item_new();
+        r_codemeta_item_copy(newItem, oldItem);
+        addCodeMetaItem(copy, newItem);
+    }
+    return copy;
+}
+
 QString R2CommandDecompiler::codeFromOutput(const QByteArray &output) const
 {
     return QString::fromUtf8(output);

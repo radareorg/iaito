@@ -7,6 +7,9 @@
 #include <QObject>
 #include <QString>
 
+// Returns an independent result owned by the caller, even for an empty source.
+RCodeMeta *copyCodeMeta(RCodeMeta *source);
+
 class QJsonObject;
 
 /** Provides the command and output parser for decompilation in a separate radare2 session. */
