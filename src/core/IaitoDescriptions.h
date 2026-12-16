@@ -163,6 +163,8 @@ struct SectionDescription
     QString name;
     QString perm;
     QString entropy;
+
+    RVA endAddress() const { return vaddr + vsize; }
 };
 
 struct SegmentDescription
@@ -173,6 +175,8 @@ struct SegmentDescription
     RVA vsize = 0;
     QString name;
     QString perm;
+
+    RVA endAddress() const { return vaddr + size; }
 };
 
 struct EntrypointDescription

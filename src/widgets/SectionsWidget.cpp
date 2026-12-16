@@ -49,7 +49,7 @@ QVariant SectionsModel::data(const QModelIndex &index, int role) const
         case SectionsModel::AddressColumn:
             return RAddressString(section.vaddr);
         case SectionsModel::EndAddressColumn:
-            return RAddressString(section.vaddr + section.vsize);
+            return RAddressString(section.endAddress());
         case SectionsModel::VirtualSizeColumn:
             return RSizeString(section.vsize);
         case SectionsModel::PermissionsColumn:
@@ -132,8 +132,9 @@ bool SectionsProxyModel::lessThan(const QModelIndex &left, const QModelIndex &ri
         return leftSection.name < rightSection.name;
     case SectionsModel::SizeColumn:
         return leftSection.size < rightSection.size;
-    case SectionsModel::AddressColumn:
     case SectionsModel::EndAddressColumn:
+        return leftSection.endAddress() < rightSection.endAddress();
+    case SectionsModel::AddressColumn:
         if (leftSection.vaddr != rightSection.vaddr) {
             return leftSection.vaddr < rightSection.vaddr;
         }

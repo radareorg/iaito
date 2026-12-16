@@ -4,6 +4,8 @@
 #include "widgets/FunctionsWidget.h"
 #include "widgets/NameListView.h"
 #include "widgets/QuickFilterView.h"
+#include "widgets/SectionsWidget.h"
+#include "widgets/SegmentsWidget.h"
 #include "widgets/SymbolsWidget.h"
 
 #include <QAbstractItemModelTester>
@@ -46,6 +48,33 @@ private slots:
         QCOMPARE(proxy.address(proxy.index(0, 0)), RVA(20));
         proxy.sort(FunctionModel::ImportColumn, Qt::DescendingOrder);
         QCOMPARE(proxy.address(proxy.index(0, 0)), RVA(10));
+    }
+
+    void rangeSortKeys()
+    {
+        QList<SectionDescription> sections{SectionDescription{}, SectionDescription{}};
+        sections[0].vaddr = 10;
+        sections[0].vsize = 90;
+        sections[1].vaddr = 20;
+        sections[1].vsize = 10;
+        SectionsModel source(&sections);
+        SectionsProxyModel proxy(&source);
+        proxy.sort(SectionsModel::EndAddressColumn);
+        QCOMPARE(proxy.address(proxy.index(0, 0)), RVA(20));
+
+        QList<SegmentDescription> segments{SegmentDescription{}, SegmentDescription{}};
+        segments[0].vaddr = 10;
+        segments[0].size = 90;
+        segments[0].perm = "rw-";
+        segments[1].vaddr = 20;
+        segments[1].size = 10;
+        segments[1].perm = "r--";
+        SegmentsModel segmentSource(&segments);
+        SegmentsProxyModel segmentProxy(&segmentSource);
+        segmentProxy.sort(SegmentsModel::EndAddressColumn);
+        QCOMPARE(segmentProxy.address(segmentProxy.index(0, 0)), RVA(20));
+        segmentProxy.sort(SegmentsModel::PermColumn, Qt::DescendingOrder);
+        QCOMPARE(segmentProxy.address(segmentProxy.index(0, 0)), RVA(10));
     }
 
     void symbolNames()

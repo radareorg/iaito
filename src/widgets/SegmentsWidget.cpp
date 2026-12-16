@@ -41,7 +41,7 @@ QVariant SegmentsModel::data(const QModelIndex &index, int role) const
         case SegmentsModel::AddressColumn:
             return RAddressString(segment.vaddr);
         case SegmentsModel::EndAddressColumn:
-            return RAddressString(segment.vaddr + segment.size);
+            return RAddressString(segment.endAddress());
         case SegmentsModel::PermColumn:
             return segment.perm;
         case SegmentsModel::CommentColumn:
@@ -115,8 +115,11 @@ bool SegmentsProxyModel::lessThan(const QModelIndex &left, const QModelIndex &ri
     case SegmentsModel::SizeColumn:
         return leftSegment.size < rightSegment.size;
     case SegmentsModel::AddressColumn:
-    case SegmentsModel::EndAddressColumn:
         return leftSegment.vaddr < rightSegment.vaddr;
+    case SegmentsModel::EndAddressColumn:
+        return leftSegment.endAddress() < rightSegment.endAddress();
+    case SegmentsModel::PermColumn:
+        return leftSegment.perm < rightSegment.perm;
     case SegmentsModel::CommentColumn:
         return Core()->getCommentAt(leftSegment.vaddr) < Core()->getCommentAt(rightSegment.vaddr);
     default:
