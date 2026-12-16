@@ -267,7 +267,6 @@ SOURCES += \
     dialogs/settings/SettingsDialog.cpp \
     dialogs/settings/AppearanceOptionsWidget.cpp \
     dialogs/settings/GraphOptionsWidget.cpp \
-    dialogs/settings/SettingCategory.cpp \
     dialogs/settings/InitializationFileEditor.cpp \
     widgets/QuickFilterView.cpp \
     widgets/ClassesWidget.cpp \
@@ -500,7 +499,6 @@ HEADERS  += \
     widgets/GraphView.h \
     dialogs/settings/SettingsDialog.h \
     dialogs/settings/AppearanceOptionsWidget.h \
-    dialogs/settings/SettingCategory.h \
     dialogs/settings/GraphOptionsWidget.h \
     dialogs/settings/InitializationFileEditor.h \
     widgets/QuickFilterView.h \

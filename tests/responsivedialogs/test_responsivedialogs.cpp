@@ -249,6 +249,25 @@ private slots:
         QVERIFY(!stop->isEnabled());
     }
 
+    void settingsIconsFollowPages()
+    {
+        SettingsDialog dialog;
+        auto *tree = dialog.findChild<QTreeWidget *>("configCategories");
+        auto *combo = dialog.findChild<QComboBox *>("categoryComboBox");
+        QVERIFY(tree && combo);
+        dialog.showSection(SettingsDialog::Section::Scripts);
+        auto *item = tree->currentItem();
+        QVERIFY(item);
+        item->setText(0, "Skripte");
+        item->setIcon(0, {});
+        dialog.showSection(SettingsDialog::Section::Appearance);
+        emit Config()->interfaceThemeChanged();
+        dialog.showSection(SettingsDialog::Section::Scripts);
+        QCOMPARE(tree->currentItem(), item);
+        QVERIFY(!item->icon(0).isNull());
+        QCOMPARE(combo->itemIcon(combo->currentIndex()).cacheKey(), item->icon(0).cacheKey());
+    }
+
     void readableSettingsCombos()
     {
         qputenv("IAITO_MOBILE_UI", "1");

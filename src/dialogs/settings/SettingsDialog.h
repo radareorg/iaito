@@ -2,8 +2,6 @@
 #ifndef SETTINGSDIALOG_H
 #define SETTINGSDIALOG_H
 
-#include "core/Iaito.h"
-
 #include <QDialog>
 
 #include <memory>
@@ -22,7 +20,10 @@ class SettingsDialog : public QDialog
     Q_OBJECT
 
 public:
-    enum class Section { Appearance, Disassembly, Analysis, Metadata };
+    enum class Section {
+        Appearance, Disassembly, Analysis, Metadata, Graph, Debug, Plugins, Scripts,
+        Shortcuts, Webserver, Samples
+    };
 
     explicit SettingsDialog(QWidget *parent = nullptr);
     ~SettingsDialog();

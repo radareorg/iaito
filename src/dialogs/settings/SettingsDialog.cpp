@@ -14,8 +14,6 @@
 
 #include "../ScriptManagerWidget.h"
 
-#include "SettingCategory.h"
-
 #include "common/Configuration.h"
 #include "common/Helpers.h"
 #include "common/ResponsiveDialog.h"
@@ -36,27 +34,42 @@ SettingsDialog::SettingsDialog(QWidget *parent)
     auto *asmOptions = new AsmOptionsWidget(this);
     auto *shortcutsOptions = new ShortcutsOptionsWidget(this);
 
-    QList<SettingCategory> prefs{
-        {tr("Appearance"), new AppearanceOptionsWidget(this), QIcon(":/img/icons/polar.svg")},
-        {tr("Disassembly"), asmOptions, QIcon(":/img/icons/disas.svg")},
-        {tr("Metadata"), new MetadataOptionsWidget(this), QIcon(":/img/icons/cog_light.svg")},
-        {tr("Graph"), new GraphOptionsWidget(this), QIcon(":/img/icons/graph.svg")},
-        {tr("Debug"), new DebugOptionsWidget(this), QIcon(":/img/icons/bug.svg")},
-        {tr("Plugins"), pluginsDialog, QIcon(":/img/icons/plugins.svg")},
-        {tr("Scripts"), scripts, QIcon(":/img/icons/initialization.svg")},
-        {tr("Analysis"), new AnalOptionsWidget(this), QIcon(":/img/icons/cog_light.svg")},
-        {tr("Shortcuts"), shortcutsOptions, QIcon(":/img/icons/download_black.svg")},
-        {tr("Webserver"), new WebserverOptionsWidget(this), QIcon(":/img/icons/cloud.svg")},
-        {tr("Samples"), new SamplesOptionsWidget(this), QIcon(":/img/icons/cog_light.svg")}};
+    const struct {
+        Section section;
+        QString title;
+        QWidget *page;
+        QString icon;
+    } categories[] = {
+        {Section::Appearance, tr("Appearance"), new AppearanceOptionsWidget(this),
+         QStringLiteral("polar.svg")},
+        {Section::Disassembly, tr("Disassembly"), asmOptions,
+         QStringLiteral("disas.svg")},
+        {Section::Metadata, tr("Metadata"), new MetadataOptionsWidget(this),
+         QStringLiteral("cog_light.svg")},
+        {Section::Graph, tr("Graph"), new GraphOptionsWidget(this),
+         QStringLiteral("graph.svg")},
+        {Section::Debug, tr("Debug"), new DebugOptionsWidget(this),
+         QStringLiteral("bug.svg")},
+        {Section::Plugins, tr("Plugins"), pluginsDialog,
+         QStringLiteral("plugins.svg")},
+        {Section::Scripts, tr("Scripts"), scripts,
+         QStringLiteral("initialization.svg")},
+        {Section::Analysis, tr("Analysis"), new AnalOptionsWidget(this),
+         QStringLiteral("cog_light.svg")},
+        {Section::Shortcuts, tr("Shortcuts"), shortcutsOptions,
+         QStringLiteral("download_black.svg")},
+        {Section::Webserver, tr("Webserver"), new WebserverOptionsWidget(this),
+         QStringLiteral("cloud.svg")},
+        {Section::Samples, tr("Samples"), new SamplesOptionsWidget(this),
+         QStringLiteral("cog_light.svg")}};
 
-    for (auto &c : prefs) {
-        c.addItem(*ui->configCategories, *ui->configPanel);
-    }
-    for (int i = 0; i < ui->configPanel->count(); ++i) {
-        auto *page = ui->configPanel->widget(i);
-        ResponsiveDialog::makeScrollable(page, page->findChild<QDialogButtonBox *>());
-        auto *category = ui->configCategories->topLevelItem(i);
-        ui->categoryComboBox->addItem(category->icon(0), category->text(0));
+    for (const auto &category : categories) {
+        auto *item = new QTreeWidgetItem(ui->configCategories, QStringList{category.title});
+        item->setData(0, Qt::UserRole, static_cast<int>(category.section));
+        ui->configPanel->addWidget(category.page);
+        ResponsiveDialog::makeScrollable(
+            category.page, category.page->findChild<QDialogButtonBox *>());
+        ui->categoryComboBox->addItem(category.title, category.icon);
     }
     ui->categoryComboBox->setAccessibleName(tr("Settings category"));
     connect(
@@ -111,39 +124,20 @@ void SettingsDialog::resizeEvent(QResizeEvent *event)
 
 void SettingsDialog::showSection(SettingsDialog::Section section)
 {
-    QString sectionName;
-    switch (section) {
-    case Section::Disassembly:
-        sectionName = tr("Disassembly");
-        break;
-    case Section::Metadata:
-        sectionName = tr("Metadata");
-        break;
-    case Section::Appearance:
-        sectionName = tr("Appearance");
-        break;
-    case Section::Analysis:
-        sectionName = tr("Analysis");
-        break;
-    }
-
-    const QList<QTreeWidgetItem *> items
-        = ui->configCategories->findItems(sectionName, Qt::MatchExactly | Qt::MatchRecursive, 0);
-    if (!items.isEmpty()) {
-        ui->configCategories->setCurrentItem(items.first(), 0);
+    for (int i = 0; i < ui->configCategories->topLevelItemCount(); ++i) {
+        auto *item = ui->configCategories->topLevelItem(i);
+        if (item->data(0, Qt::UserRole).toInt() == static_cast<int>(section)) {
+            ui->configCategories->setCurrentItem(item);
+            return;
+        }
     }
 }
 
 void SettingsDialog::changePage(QTreeWidgetItem *current, QTreeWidgetItem *previous)
 {
-    if (!current)
-        current = previous;
-
-    int index = current->data(0, Qt::UserRole).toInt();
-
-    if (index)
-        ui->configPanel->setCurrentIndex(index - 1);
-    ui->categoryComboBox->setCurrentIndex(ui->configCategories->indexOfTopLevelItem(current));
+    const int index = ui->configCategories->indexOfTopLevelItem(current ? current : previous);
+    ui->configPanel->setCurrentIndex(index);
+    ui->categoryComboBox->setCurrentIndex(index);
     updatePageButtons();
 }
 
@@ -164,32 +158,15 @@ void SettingsDialog::updatePageButtons()
 
 void SettingsDialog::chooseThemeIcons()
 {
-    // List of QActions which have alternative icons in different themes
-    const QList<QPair<QString, QString>> kCategoryIconsNames{
-        {QStringLiteral("Debug"), QStringLiteral("bug.svg")},
-        {QStringLiteral("Disassembly"), QStringLiteral("disas.svg")},
-        {QStringLiteral("Metadata"), QStringLiteral("cog_light.svg")},
-        {QStringLiteral("Graph"), QStringLiteral("graph.svg")},
-        {QStringLiteral("Appearance"), QStringLiteral("polar.svg")},
-        {QStringLiteral("Plugins"), QStringLiteral("plugins.svg")},
-        {QStringLiteral("Initialization Script"), QStringLiteral("initialization.svg")},
-        {QStringLiteral("Analysis"), QStringLiteral("cog_light.svg")},
-    };
-    QList<QPair<void *, QString>> supportedIconsNames;
-
-    foreach (const auto &p, kCategoryIconsNames) {
-        QList<QTreeWidgetItem *> items
-            = ui->configCategories->findItems(p.first, Qt::MatchContains | Qt::MatchRecursive, 0);
-        if (items.isEmpty()) {
-            continue;
-        }
-        supportedIconsNames.append({items.first(), p.second});
+    QList<QPair<void *, QString>> icons;
+    for (int i = 0; i < ui->categoryComboBox->count(); ++i) {
+        icons.append({ui->configCategories->topLevelItem(i),
+                      ui->categoryComboBox->itemData(i).toString()});
     }
-
-    // Set the correct icon for the QAction
-    qhelpers::setThemeIcons(supportedIconsNames, [](void *obj, const QIcon &icon) {
-        // here we have our setter functor, in this case it is almost
-        // "unique" because it specified the column in `setIcon` call
-        static_cast<QTreeWidgetItem *>(obj)->setIcon(0, icon);
+    qhelpers::setThemeIcons(icons, [this](void *object, const QIcon &icon) {
+        auto *item = static_cast<QTreeWidgetItem *>(object);
+        item->setIcon(0, icon);
+        const int index = ui->configCategories->indexOfTopLevelItem(item);
+        ui->categoryComboBox->setItemIcon(index, icon);
     });
 }
