@@ -167,6 +167,8 @@ jobs:
   acr-macos:
     needs: source
     env:
+      # The r2 6.2.6 packages for both architectures target macOS 15.
+      MACOSX_DEPLOYMENT_TARGET: '15.0'
       R2V: ${{ needs.source.outputs.r2 }}
       R2GHIDRA_VERSION: ${{ needs.source.outputs.r2ghidra }}
       QT_MAC_INSTALL_VERSION: ${{ needs.source.outputs.qt_mac }}
@@ -242,10 +244,40 @@ jobs:
         make unpack-comps
     - name: install r2
       run: sudo installer -pkg dist/macos/radare2.pkg -target /
-    - name: build iaito
+    - name: Build iaito and check the bundled deployment targets
+      shell: bash
       run: |
+        check_target() {
+          otool -arch "$(uname -m)" -l "$@" | awk -v target="$MACOSX_DEPLOYMENT_TARGET" '
+            /:$/ { file = $0 }
+            $1 == "minos" {
+              seen++
+              if ($2 > target) {
+                print file, "requires macOS", $2, "but the release targets", target
+                failed = 1
+              }
+            }
+            END { exit (!seen || failed) }
+          '
+        }
+
+        # The prebuilt arm64 plugin for 6.2.6 targets macOS 26.
+        plugin=dist/macos/extra/r2ghidra/core_ghidra.dylib
+        if ! check_target "$plugin"; then
+          ghidra="r2ghidra-$R2GHIDRA_VERSION"
+          curl -fsSL --retry 3 -o "$ghidra.tar.xz" \
+            "https://github.com/radareorg/r2ghidra/releases/download/$R2GHIDRA_VERSION/$ghidra.tar.xz"
+          tar -xf "$ghidra.tar.xz"
+          (cd "$ghidra" && ./configure && make -j4 -C src core_ghidra.dylib)
+          cp "$ghidra/src/core_ghidra.dylib" "$plugin"
+        fi
+
         ./configure
-        make -j4 -C dist/macos app
+        make -j4 -C dist/macos app \
+          QMAKE_FLAGS="QMAKE_MACOSX_DEPLOYMENT_TARGET=$MACOSX_DEPLOYMENT_TARGET"
+        cd dist/macos/disk/iaito.app/Contents
+        check_target MacOS/iaito Frameworks/*.dylib Frameworks/*.framework/Versions/A/Qt* \
+          PlugIns/*/*.dylib Helpers/*
     - name: ad-hoc sign
       run: codesign --force --deep -s - dist/macos/disk/iaito.app
     - name: packaging
