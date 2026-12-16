@@ -16,9 +16,9 @@ ZignaturesModel::ZignaturesModel(QList<ZignatureDescription> *zignatures, QObjec
     , zignatures(zignatures)
 {}
 
-int ZignaturesModel::rowCount(const QModelIndex &) const
+int ZignaturesModel::rowCount(const QModelIndex &parent) const
 {
-    return zignatures->count();
+    return parent.isValid() ? 0 : zignatures->count();
 }
 
 int ZignaturesModel::columnCount(const QModelIndex &) const

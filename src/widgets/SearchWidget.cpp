@@ -50,9 +50,9 @@ SearchModel::SearchModel(QList<SearchDescription> *search, QObject *parent)
     , search(search)
 {}
 
-int SearchModel::rowCount(const QModelIndex &) const
+int SearchModel::rowCount(const QModelIndex &parent) const
 {
-    return search->count();
+    return parent.isValid() ? 0 : search->count();
 }
 
 int SearchModel::columnCount(const QModelIndex &) const
@@ -62,7 +62,7 @@ int SearchModel::columnCount(const QModelIndex &) const
 
 QVariant SearchModel::data(const QModelIndex &index, int role) const
 {
-    if (index.row() >= search->count())
+    if (!index.isValid() || index.row() >= search->count())
         return QVariant();
 
     const SearchDescription &exp = search->at(index.row());

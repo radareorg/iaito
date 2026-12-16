@@ -8,9 +8,9 @@ HeadersModel::HeadersModel(QList<HeaderDescription> *headers, QObject *parent)
     , headers(headers)
 {}
 
-int HeadersModel::rowCount(const QModelIndex &) const
+int HeadersModel::rowCount(const QModelIndex &parent) const
 {
-    return headers->count();
+    return parent.isValid() ? 0 : headers->count();
 }
 
 int HeadersModel::columnCount(const QModelIndex &) const
@@ -20,7 +20,7 @@ int HeadersModel::columnCount(const QModelIndex &) const
 
 QVariant HeadersModel::data(const QModelIndex &index, int role) const
 {
-    if (index.row() >= headers->count())
+    if (!index.isValid() || index.row() >= headers->count())
         return QVariant();
 
     const HeaderDescription &header = headers->at(index.row());

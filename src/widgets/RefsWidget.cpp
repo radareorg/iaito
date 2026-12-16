@@ -26,9 +26,9 @@ RefsListModel::RefsListModel(QList<XrefDescription> *refs, QObject *parent)
     , refs(refs)
 {}
 
-int RefsListModel::rowCount(const QModelIndex &) const
+int RefsListModel::rowCount(const QModelIndex &parent) const
 {
-    return refs->count();
+    return parent.isValid() ? 0 : refs->count();
 }
 
 int RefsListModel::columnCount(const QModelIndex &) const

@@ -9,9 +9,9 @@ MemoryMapModel::MemoryMapModel(QList<MemoryMapDescription> *memoryMaps, QObject 
     , memoryMaps(memoryMaps)
 {}
 
-int MemoryMapModel::rowCount(const QModelIndex &) const
+int MemoryMapModel::rowCount(const QModelIndex &parent) const
 {
-    return memoryMaps->count();
+    return parent.isValid() ? 0 : memoryMaps->count();
 }
 
 int MemoryMapModel::columnCount(const QModelIndex &) const
@@ -21,7 +21,7 @@ int MemoryMapModel::columnCount(const QModelIndex &) const
 
 QVariant MemoryMapModel::data(const QModelIndex &index, int role) const
 {
-    if (index.row() >= memoryMaps->count())
+    if (!index.isValid() || index.row() >= memoryMaps->count())
         return QVariant();
 
     const MemoryMapDescription &memoryMap = memoryMaps->at(index.row());

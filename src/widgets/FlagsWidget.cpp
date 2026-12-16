@@ -17,9 +17,9 @@ FlagsModel::FlagsModel(QList<FlagDescription> *flags, QObject *parent)
     , flags(flags)
 {}
 
-int FlagsModel::rowCount(const QModelIndex &) const
+int FlagsModel::rowCount(const QModelIndex &parent) const
 {
-    return flags->count();
+    return parent.isValid() ? 0 : flags->count();
 }
 
 int FlagsModel::columnCount(const QModelIndex &) const
@@ -29,7 +29,7 @@ int FlagsModel::columnCount(const QModelIndex &) const
 
 QVariant FlagsModel::data(const QModelIndex &index, int role) const
 {
-    if (index.row() >= flags->count())
+    if (!index.isValid() || index.row() >= flags->count())
         return QVariant();
 
     const FlagDescription &flag = flags->at(index.row());

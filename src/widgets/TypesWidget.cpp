@@ -20,9 +20,9 @@ TypesModel::TypesModel(QList<TypeDescription> *types, QObject *parent)
     , types(types)
 {}
 
-int TypesModel::rowCount(const QModelIndex &) const
+int TypesModel::rowCount(const QModelIndex &parent) const
 {
-    return types->count();
+    return parent.isValid() ? 0 : types->count();
 }
 
 int TypesModel::columnCount(const QModelIndex &) const

@@ -6,6 +6,7 @@
 #include "widgets/QuickFilterView.h"
 #include "widgets/SectionsWidget.h"
 #include "widgets/SegmentsWidget.h"
+#include "widgets/StringsWidget.h"
 #include "widgets/SymbolsWidget.h"
 
 #include <QAbstractItemModelTester>
@@ -48,6 +49,23 @@ private slots:
         QCOMPARE(proxy.address(proxy.index(0, 0)), RVA(20));
         proxy.sort(FunctionModel::ImportColumn, Qt::DescendingOrder);
         QCOMPARE(proxy.address(proxy.index(0, 0)), RVA(10));
+    }
+
+    void flatListsHaveNoChildRows()
+    {
+        QList<SectionDescription> sections{SectionDescription{}};
+        QList<SegmentDescription> segments{SegmentDescription{}};
+        QList<StringDescription> strings{StringDescription{}};
+        SectionsModel sectionModel(&sections);
+        SegmentsModel segmentModel(&segments);
+        StringsModel stringModel(&strings);
+        const QList<QAbstractItemModel *> models{&sectionModel, &segmentModel, &stringModel};
+        for (auto *model : models) {
+            QAbstractItemModelTester tester(
+                model, QAbstractItemModelTester::FailureReportingMode::QtTest);
+            QCOMPARE(model->rowCount(model->index(0, 0)), 0);
+            QVERIFY(!model->data({}).isValid());
+        }
     }
 
     void rangeSortKeys()

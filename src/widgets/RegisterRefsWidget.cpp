@@ -14,9 +14,9 @@ RegisterRefModel::RegisterRefModel(QList<RegisterRefDescription> *registerRefs, 
     , registerRefs(registerRefs)
 {}
 
-int RegisterRefModel::rowCount(const QModelIndex &) const
+int RegisterRefModel::rowCount(const QModelIndex &parent) const
 {
-    return registerRefs->count();
+    return parent.isValid() ? 0 : registerRefs->count();
 }
 
 int RegisterRefModel::columnCount(const QModelIndex &) const
@@ -26,7 +26,7 @@ int RegisterRefModel::columnCount(const QModelIndex &) const
 
 QVariant RegisterRefModel::data(const QModelIndex &index, int role) const
 {
-    if (index.row() >= registerRefs->count())
+    if (!index.isValid() || index.row() >= registerRefs->count())
         return QVariant();
 
     const RegisterRefDescription &registerRef = registerRefs->at(index.row());

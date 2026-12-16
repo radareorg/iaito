@@ -67,9 +67,9 @@ void InterfacesModel::setEntries(const QList<InterfaceEntry> &entries)
     endResetModel();
 }
 
-int InterfacesModel::rowCount(const QModelIndex &) const
+int InterfacesModel::rowCount(const QModelIndex &parent) const
 {
-    return entries->count();
+    return parent.isValid() ? 0 : entries->count();
 }
 
 int InterfacesModel::columnCount(const QModelIndex &) const
@@ -79,7 +79,7 @@ int InterfacesModel::columnCount(const QModelIndex &) const
 
 QVariant InterfacesModel::data(const QModelIndex &index, int role) const
 {
-    if (index.row() >= entries->count()) {
+    if (!index.isValid() || index.row() >= entries->count()) {
         return QVariant();
     }
 

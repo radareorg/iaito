@@ -12,9 +12,9 @@ SegmentsModel::SegmentsModel(QList<SegmentDescription> *segments, QObject *paren
     , segments(segments)
 {}
 
-int SegmentsModel::rowCount(const QModelIndex &) const
+int SegmentsModel::rowCount(const QModelIndex &parent) const
 {
-    return segments->count();
+    return parent.isValid() ? 0 : segments->count();
 }
 
 int SegmentsModel::columnCount(const QModelIndex &) const
@@ -26,7 +26,7 @@ QVariant SegmentsModel::data(const QModelIndex &index, int role) const
 {
     // TODO: create unique colors, e. g. use HSV color space and rotate in H for
     // 360/size
-    if (index.row() >= segments->count())
+    if (!index.isValid() || index.row() >= segments->count())
         return QVariant();
 
     const SegmentDescription &segment = segments->at(index.row());

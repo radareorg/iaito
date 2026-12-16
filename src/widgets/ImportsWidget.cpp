@@ -20,8 +20,7 @@ ImportsModel::ImportsModel(QList<ImportDescription> *imp, QObject *parent)
 
 int ImportsModel::rowCount(const QModelIndex &parent) const
 {
-    Q_UNUSED(parent)
-    return imports->count();
+    return parent.isValid() ? 0 : imports->count();
 }
 
 int ImportsModel::columnCount(const QModelIndex &) const
@@ -31,6 +30,9 @@ int ImportsModel::columnCount(const QModelIndex &) const
 
 QVariant ImportsModel::data(const QModelIndex &index, int role) const
 {
+    if (!index.isValid() || index.row() >= imports->count()) {
+        return {};
+    }
     const ImportDescription &imp = imports->at(index.row());
     switch (role) {
     case AddressableItemModelI::FlagNameRole:

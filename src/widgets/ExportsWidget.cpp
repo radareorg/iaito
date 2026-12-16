@@ -11,9 +11,9 @@ ExportsModel::ExportsModel(QList<ExportDescription> *exports, QObject *parent)
     , exports(exports)
 {}
 
-int ExportsModel::rowCount(const QModelIndex &) const
+int ExportsModel::rowCount(const QModelIndex &parent) const
 {
-    return exports->count();
+    return parent.isValid() ? 0 : exports->count();
 }
 
 int ExportsModel::columnCount(const QModelIndex &) const
@@ -23,7 +23,7 @@ int ExportsModel::columnCount(const QModelIndex &) const
 
 QVariant ExportsModel::data(const QModelIndex &index, int role) const
 {
-    if (index.row() >= exports->count())
+    if (!index.isValid() || index.row() >= exports->count())
         return QVariant();
 
     const ExportDescription &exp = exports->at(index.row());

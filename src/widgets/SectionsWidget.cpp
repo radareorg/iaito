@@ -19,9 +19,9 @@ SectionsModel::SectionsModel(QList<SectionDescription> *sections, QObject *paren
     , sections(sections)
 {}
 
-int SectionsModel::rowCount(const QModelIndex &) const
+int SectionsModel::rowCount(const QModelIndex &parent) const
 {
-    return sections->count();
+    return parent.isValid() ? 0 : sections->count();
 }
 
 int SectionsModel::columnCount(const QModelIndex &) const
@@ -33,7 +33,7 @@ QVariant SectionsModel::data(const QModelIndex &index, int role) const
 {
     // TODO: create unique colors, e. g. use HSV color space and rotate in H for
     // 360/size
-    if (index.row() >= sections->count()) {
+    if (!index.isValid() || index.row() >= sections->count()) {
         return QVariant();
     }
 

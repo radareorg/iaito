@@ -15,9 +15,9 @@ StringsModel::StringsModel(QList<StringDescription> *strings, QObject *parent)
     , strings(strings)
 {}
 
-int StringsModel::rowCount(const QModelIndex &) const
+int StringsModel::rowCount(const QModelIndex &parent) const
 {
-    return strings->count();
+    return parent.isValid() ? 0 : strings->count();
 }
 
 int StringsModel::columnCount(const QModelIndex &) const
@@ -27,7 +27,7 @@ int StringsModel::columnCount(const QModelIndex &) const
 
 QVariant StringsModel::data(const QModelIndex &index, int role) const
 {
-    if (index.row() >= strings->count())
+    if (!index.isValid() || index.row() >= strings->count())
         return QVariant();
 
     const StringDescription &str = strings->at(index.row());

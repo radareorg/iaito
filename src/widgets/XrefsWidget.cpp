@@ -22,9 +22,9 @@ XrefsListModel::XrefsListModel(QList<XrefDescription> *xrefs, QObject *parent)
     , xrefs(xrefs)
 {}
 
-int XrefsListModel::rowCount(const QModelIndex &) const
+int XrefsListModel::rowCount(const QModelIndex &parent) const
 {
-    return xrefs->count();
+    return parent.isValid() ? 0 : xrefs->count();
 }
 
 int XrefsListModel::columnCount(const QModelIndex &) const

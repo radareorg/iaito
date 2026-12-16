@@ -16,9 +16,9 @@ ResourcesModel::ResourcesModel(QList<ResourcesDescription> *resources, QObject *
     , resources(resources)
 {}
 
-int ResourcesModel::rowCount(const QModelIndex &) const
+int ResourcesModel::rowCount(const QModelIndex &parent) const
 {
-    return resources->count();
+    return parent.isValid() ? 0 : resources->count();
 }
 
 int ResourcesModel::columnCount(const QModelIndex &) const
