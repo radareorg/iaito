@@ -125,6 +125,8 @@ ScriptManagerWidget::ScriptManagerWidget(QWidget *parent)
     runButton = new QPushButton(tr("Run"), this);
     stopButton = new QPushButton(tr("Stop"), this);
 
+    runButton->setObjectName("runScriptButton");
+    stopButton->setObjectName("stopScriptButton");
     connect(newButton, &QPushButton::clicked, this, &ScriptManagerWidget::newScript);
     connect(openButton, &QPushButton::clicked, this, &ScriptManagerWidget::openScript);
     connect(saveButton, &QPushButton::clicked, this, &ScriptManagerWidget::saveScript);
@@ -335,7 +337,7 @@ void ScriptManagerWidget::reloadCurrentScript()
 
 void ScriptManagerWidget::runCurrentScript()
 {
-    if (runningTask && runningTask->isRunning()) {
+    if (runningTask) {
         return;
     }
 
@@ -354,7 +356,10 @@ void ScriptManagerWidget::runCurrentScript()
         outputTextEdit->setPlainText(log);
         outputTextEdit->moveCursor(QTextCursor::End);
     });
-    connect(task.data(), &AsyncTask::finished, this, [this]() {
+    connect(task.data(), &AsyncTask::finished, this, [this, job = task.toWeakRef()] {
+        if (job != runningTask) {
+            return;
+        }
         runningTask.clear();
         temporaryRunFile.reset();
         updateButtonState();
@@ -367,7 +372,7 @@ void ScriptManagerWidget::runCurrentScript()
 
 void ScriptManagerWidget::stopRunningScript()
 {
-    if (!runningTask || !runningTask->isRunning()) {
+    if (!runningTask || runningTask->isInterrupted()) {
         return;
     }
 
@@ -453,12 +458,12 @@ void ScriptManagerWidget::updateCurrentFileLabel()
 
 void ScriptManagerWidget::updateButtonState()
 {
-    const bool isRunning = runningTask && runningTask->isRunning();
+    const bool isRunning = !runningTask.isNull();
     saveButton->setEnabled(editor->document()->isModified() || !currentFilePath.isEmpty());
     saveAsButton->setEnabled(true);
     reloadButton->setEnabled(!currentFilePath.isEmpty());
     runButton->setEnabled(!isRunning && !editor->toPlainText().trimmed().isEmpty());
-    stopButton->setEnabled(isRunning);
+    stopButton->setEnabled(isRunning && !runningTask->isInterrupted());
 }
 
 void ScriptManagerWidget::updateHighlighter()

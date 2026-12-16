@@ -228,6 +228,27 @@ private slots:
         QVERIFY(!timer->isActive());
     }
 
+    void scriptButtonsFollowOutstandingJob()
+    {
+        ScriptManagerWidget scripts;
+        auto *run = scripts.findChild<QPushButton *>("runScriptButton");
+        auto *stop = scripts.findChild<QPushButton *>("stopScriptButton");
+        QVERIFY(run && stop);
+        for (auto *edit : scripts.findChildren<QPlainTextEdit *>()) {
+            if (!edit->isReadOnly()) {
+                edit->insertPlainText("# test");
+            }
+        }
+        QVERIFY(run->isEnabled());
+        run->click();
+        QVERIFY(!run->isEnabled());
+        QVERIFY(stop->isEnabled());
+        stop->click();
+        QVERIFY(!stop->isEnabled());
+        QTRY_VERIFY(run->isEnabled());
+        QVERIFY(!stop->isEnabled());
+    }
+
     void readableSettingsCombos()
     {
         qputenv("IAITO_MOBILE_UI", "1");
