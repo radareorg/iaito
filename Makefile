@@ -44,7 +44,7 @@ R2_LIBEXT=$(shell r2 -H R2_LIBEXT)
 R2_USER_PLUGINS=$(shell r2 -H R2_USER_PLUGINS)
 
 plugin core_plugin: iaito
-	SUBLIBS=true $(CXX) build/*.o src/CorePlugin.cpp -shared -fPIC $(QTLIBS) $(R2LIBS) -o build/CorePlugin.$(R2_LIBEXT)
+	SUBLIBS=true $(CXX) $(addprefix build/,$(shell sed -n 's/^IAITO_OBJECTS = //p' build/iaito-objects.pri)) src/CorePlugin.cpp -shared -fPIC $(QTLIBS) $(R2LIBS) -o build/CorePlugin.$(R2_LIBEXT)
 	mkdir -p $(R2_USER_PLUGINS)
 	rm -f $(R2_USER_PLUGINS)/IaitoPlugin.$(R2_LIBEXT)
 	cp -f build/CorePlugin.$(R2_LIBEXT) $(R2_USER_PLUGINS)/IaitoPlugin.$(R2_LIBEXT)
@@ -82,7 +82,7 @@ export QMAKE QMAKE_FLAGS CXXFLAGS CFLAGS LDFLAGS
 
 .PHONY: iaito build asan FORCE
 iaito: build
-	$(MAKE) -C build -f Makefile -f ../scripts/build-deps.mk all
+	$(MAKE) -C build -f Makefile -f ../scripts/build-deps.mk all iaito-objects
 
 build: build/Makefile
 
