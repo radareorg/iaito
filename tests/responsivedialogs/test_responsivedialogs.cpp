@@ -36,6 +36,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include "widgets/CustomCommandWidget.h"
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QInputDialog>
@@ -209,6 +210,22 @@ private slots:
         QFile file(path);
         QVERIFY(file.open(QIODevice::ReadOnly));
         QCOMPARE(file.readAll(), text.toUtf8());
+    }
+
+    void fractionalCommandIntervals()
+    {
+        CustomCommandWidget command(nullptr);
+        auto *interval = command.findChild<QComboBox *>("intervalComboBox");
+        auto *timer = command.findChild<QTimer *>(QString(), Qt::FindDirectChildrenOnly);
+        QVERIFY(interval && timer);
+        interval->setCurrentText("1");
+        timer->start(1000);
+        interval->setCurrentText("0.5");
+        QCOMPARE(timer->interval(), 500);
+        interval->setCurrentText("0.1");
+        QCOMPARE(timer->interval(), 100);
+        interval->setCurrentText("0");
+        QVERIFY(!timer->isActive());
     }
 
     void readableSettingsCombos()

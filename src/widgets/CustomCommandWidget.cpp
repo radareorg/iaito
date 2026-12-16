@@ -52,7 +52,6 @@ void CustomCommandWidget::executeCommand(const QString &command)
 
 void CustomCommandWidget::runCommand()
 {
-    double secs = ui->intervalComboBox->currentText().toDouble();
     if (!commandTask.isNull()) {
         return;
     }
@@ -80,8 +79,9 @@ void CustomCommandWidget::runCommand()
     // ui->runButton->setEnabled(true);
     // ui->commandLineEdit->setEnabled(true);
     // schedule auto-run based on interval
-    if (secs > 0) {
-        autoRunTimer->start((int) (secs * 1000));
+    const int interval = intervalMs();
+    if (interval > 0) {
+        autoRunTimer->start(interval);
     } else {
         ui->commandLineEdit->selectAll();
         autoRunTimer->stop();
@@ -115,13 +115,18 @@ void CustomCommandWidget::setWrap(bool wrap)
 {
     ui->outputTextEdit->setLineWrapMode(wrap ? QPlainTextEdit::WidgetWidth : QPlainTextEdit::NoWrap);
 }
-// handle changes to auto-run interval
-void CustomCommandWidget::onIntervalChanged(int index)
+
+int CustomCommandWidget::intervalMs() const
 {
-    int secs = ui->intervalComboBox->itemText(index).toInt();
-    if (secs <= 0) {
+    return qRound(ui->intervalComboBox->currentText().toDouble() * 1000);
+}
+
+void CustomCommandWidget::onIntervalChanged()
+{
+    const int interval = intervalMs();
+    if (interval <= 0) {
         autoRunTimer->stop();
     } else if (autoRunTimer->isActive()) {
-        autoRunTimer->start(secs * 1000);
+        autoRunTimer->start(interval);
     }
 }

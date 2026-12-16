@@ -27,9 +27,11 @@ private slots:
     void runCommand();
     void onCommandFinished(const QString &result);
     void setWrap(bool wrap);
-    void onIntervalChanged(int index);
+    void onIntervalChanged();
 
 private:
+    int intervalMs() const;
+
     std::unique_ptr<Ui::CustomCommandWidget> ui;
     QSharedPointer<CommandTask> commandTask;
     RefreshDeferrer *refreshDeferrer;
