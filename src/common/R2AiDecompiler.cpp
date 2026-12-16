@@ -7,7 +7,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QJsonParseError>
 #include <QRegularExpression>
 
 #include <utility>
@@ -15,51 +14,6 @@
 namespace {
 
 constexpr int R2AI_POLL_INTERVAL_MS = 1000;
-
-QString stripAnsi(QString text)
-{
-    static const QRegularExpression ansiPattern(QStringLiteral("\x1b\\[[0-?]*[ -/]*[@-~]"));
-    text.remove(ansiPattern);
-    return text;
-}
-
-QString normalizeNewlines(QString text)
-{
-    text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
-    text.replace(QLatin1Char('\r'), QLatin1Char('\n'));
-    return text;
-}
-
-QJsonDocument parseJsonObjectResult(const QString &result)
-{
-    QByteArray json = result.toUtf8().trimmed();
-    const int begin = json.indexOf('{');
-    const int end = json.lastIndexOf('}');
-    if (begin > 0 && end > begin) {
-        json = json.mid(begin, end - begin + 1);
-    }
-
-    QJsonParseError error;
-    QJsonDocument document = QJsonDocument::fromJson(json, &error);
-    if (error.error != QJsonParseError::NoError || !document.isObject()) {
-        return QJsonDocument();
-    }
-    return document;
-}
-
-int queuedTaskId(const QString &result)
-{
-    static const QRegularExpression queuedPattern(
-        QStringLiteral("\\[async\\]\\s+task\\s+(\\d+)\\s+queued"));
-    const QRegularExpressionMatch match = queuedPattern.match(stripAnsi(result));
-    return match.hasMatch() ? match.captured(1).toInt() : 0;
-}
-
-bool isFinalState(const QString &state)
-{
-    return state == QLatin1String("complete") || state == QLatin1String("error")
-           || state == QLatin1String("cancelled") || state == QLatin1String("stopped");
-}
 
 void setCodeString(RCodeMeta *code, const QString &text)
 {
@@ -185,7 +139,7 @@ bool parseLineAddress(const QString &line, RVA *address, QString *withoutAddress
 
 RCodeMeta *buildCodeMetaFromText(QString output)
 {
-    output = normalizeNewlines(stripAnsi(output)).trimmed();
+    output = R2AiResponse::cleanOutput(output).trimmed();
 
     const QJsonDocument document = QJsonDocument::fromJson(output.toUtf8());
     if (RCodeMeta *jsonCode = buildCodeMetaFromJson(document)) {
@@ -328,7 +282,7 @@ void R2AiDecompiler::decompileAt(RVA addr)
         }
         result = Core()->cmd(commandAt(functionAddr));
     }
-    taskId = queuedTaskId(result);
+    taskId = R2AiResponse::queuedTaskId(result);
     if (taskId <= 0) {
         RCodeMeta *code = buildCodeMetaFromText(result);
         cache.insert(taskCacheKey, copyCodeMeta(code));
@@ -374,7 +328,7 @@ void R2AiDecompiler::pollAsyncTask()
         config.set("r2ai.async.purge", false).set("r2ai.auto.yolo", false);
         result = Core()->cmd(QStringLiteral("r2ai -sj"));
     }
-    const QJsonDocument document = parseJsonObjectResult(result);
+    const QJsonDocument document = R2AiResponse::parseJsonObjectResult(result);
     if (!document.isObject()) {
         return;
     }
@@ -405,7 +359,7 @@ void R2AiDecompiler::pollAsyncTask()
     }
 
     const QString state = currentTask.value(QStringLiteral("state")).toString();
-    if (!isFinalState(state)) {
+    if (!R2AiResponse::isFinalState(state)) {
         return;
     }
 

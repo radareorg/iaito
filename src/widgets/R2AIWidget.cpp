@@ -3,6 +3,7 @@
 #include "common/Configuration.h"
 #include "common/DeepLink.h"
 #include "common/Markdown.h"
+#include "common/R2AiConnection.h"
 #include "common/SvgIconEngine.h"
 #include "common/TempConfig.h"
 #include "common/theme/IaitoStyle.h"
@@ -32,7 +33,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QJsonParseError>
 #include <QLabel>
 #include <QLineEdit>
 #include <QLinearGradient>
@@ -126,24 +126,10 @@ QString frontendTools()
            + QString::fromLatin1(QJsonDocument(tools).toJson(QJsonDocument::Compact).toBase64());
 }
 
-QString stripAnsi(QString text)
-{
-    static const QRegularExpression ansiPattern(QStringLiteral("\x1b\\[[0-?]*[ -/]*[@-~]"));
-    text.remove(ansiPattern);
-    return text;
-}
-
-QString normalizeNewlines(QString text)
-{
-    text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
-    text.replace(QLatin1Char('\r'), QLatin1Char('\n'));
-    return text;
-}
-
 QString literalCommand(QString command)
 {
     // Radare2 dispatches a fully quoted command without interpreting its arguments.
-    command = normalizeNewlines(command);
+    command = R2AiResponse::normalizeNewlines(command);
     command.replace(QLatin1Char('\n'), QLatin1Char(' '));
     command.replace(QChar::Null, QChar::ReplacementCharacter);
     command.replace(QLatin1Char('"'), QStringLiteral("\\\""));
@@ -156,7 +142,7 @@ QString literalCommand(QString command)
 
 QString quoteMarkdown(QString text)
 {
-    text = normalizeNewlines(stripAnsi(text)).trimmed();
+    text = R2AiResponse::cleanOutput(text).trimmed();
     if (text.isEmpty()) {
         return QString();
     }
@@ -166,7 +152,7 @@ QString quoteMarkdown(QString text)
 
 QString fencedMarkdown(QString text, const QString &language = QStringLiteral("text"))
 {
-    text = normalizeNewlines(stripAnsi(text)).trimmed();
+    text = R2AiResponse::cleanOutput(text).trimmed();
     text.replace(QStringLiteral("```"), QStringLiteral("'''"));
     return QStringLiteral("```%1\n%2\n```").arg(language, text);
 }
@@ -215,12 +201,12 @@ QSharedPointer<QTextDocument> parseMarkdown(const QString &markdown)
 
 QList<AssistantPart> splitAssistantOutput(QString text, const QString &finalReply)
 {
-    text = normalizeNewlines(stripAnsi(text));
+    text = R2AiResponse::cleanOutput(text);
     static const QRegularExpression toolResultPattern(
         QStringLiteral("(^|\\n)Tool result \\(([^\\n\\)]+)\\):\\n"));
 
     // A final answer can arrive in the same snapshot as the preceding tool output.
-    const QString reply = normalizeNewlines(stripAnsi(finalReply)).trimmed();
+    const QString reply = R2AiResponse::cleanOutput(finalReply).trimmed();
     bool splitReply = false;
     if (!reply.isEmpty()) {
         const QString trimmed = text.trimmed();
@@ -300,37 +286,6 @@ bool isLiveState(const QString &state)
     return state == QLatin1String("pending") || state == QLatin1String("running")
            || state == QLatin1String("wait-approve") || state == QLatin1String("wait-input")
            || state == QLatin1String("wait-frontend") || state == QLatin1String("run-tool");
-}
-
-bool isFinalState(const QString &state)
-{
-    return state == QLatin1String("complete") || state == QLatin1String("error")
-           || state == QLatin1String("cancelled") || state == QLatin1String("stopped");
-}
-
-QJsonDocument parseJsonObjectResult(const QString &result)
-{
-    QByteArray json = result.toUtf8().trimmed();
-    const int begin = json.indexOf('{');
-    const int end = json.lastIndexOf('}');
-    if (begin > 0 && end > begin) {
-        json = json.mid(begin, end - begin + 1);
-    }
-
-    QJsonParseError error;
-    QJsonDocument document = QJsonDocument::fromJson(json, &error);
-    if (error.error != QJsonParseError::NoError || !document.isObject()) {
-        return QJsonDocument();
-    }
-    return document;
-}
-
-int queuedTaskId(const QString &result)
-{
-    static const QRegularExpression queuedPattern(
-        QStringLiteral("\\[async\\]\\s+task\\s+(\\d+)\\s+queued"));
-    const QRegularExpressionMatch match = queuedPattern.match(stripAnsi(result));
-    return match.hasMatch() ? match.captured(1).toInt() : 0;
 }
 
 QString toolDetailsText(const QString &toolName, const QString &args)
@@ -2180,7 +2135,7 @@ void R2AIWidget::submitPrompt(TaskView *view, const Prompt &prompt)
                 result = Core()->cmd(
                     QStringLiteral("r2ai -sc %1 %2").arg(view->continuationTaskId).arg(encoded));
             }
-            if (followUp && acp && queuedTaskId(result) == 0) {
+            if (followUp && acp && R2AiResponse::queuedTaskId(result) == 0) {
                 // An ACP session lives in the agent. Replaying text would lose its state.
                 view->state = QStringLiteral("error");
                 QString error = tr("This agent session has ended. Start a new chat with +.");
@@ -2198,7 +2153,7 @@ void R2AIWidget::submitPrompt(TaskView *view, const Prompt &prompt)
                         updateDraft();
                     }
                 }
-            } else if (queuedTaskId(result) == 0) {
+            } else if (R2AiResponse::queuedTaskId(result) == 0) {
                 if (acp && view->continuationTaskId > 0) {
                     appendMarkdown(view, tr("Using visible messages in a new agent session."));
                 }
@@ -2210,7 +2165,7 @@ void R2AIWidget::submitPrompt(TaskView *view, const Prompt &prompt)
         }
     }
     actionInProgress = false;
-    const int taskId = queuedTaskId(result);
+    const int taskId = R2AiResponse::queuedTaskId(result);
     if (taskId > 0) {
         attachTaskId(view, taskId);
         view->state = QStringLiteral("pending");
@@ -2325,7 +2280,7 @@ void R2AIWidget::submitCommand(TaskView *view, const QString &input)
 
 void R2AIWidget::finishCommand(TaskView *view, const QString &name, const QString &output)
 {
-    QString text = normalizeNewlines(stripAnsi(output));
+    QString text = R2AiResponse::cleanOutput(output);
     if (text.endsWith(QLatin1Char('\n'))) {
         text.chop(1);
     }
@@ -2377,7 +2332,7 @@ void R2AIWidget::pollAsyncTasks()
         result = Core()->cmd("r2ai -sj");
     }
 
-    const QJsonDocument document = parseJsonObjectResult(result);
+    const QJsonDocument document = R2AiResponse::parseJsonObjectResult(result);
     if (!document.isObject()) {
         updateAvailability();
         pollTimer->setInterval(IDLE_POLL_INTERVAL_MS);
@@ -2508,11 +2463,12 @@ void R2AIWidget::updateTaskFromJson(const QJsonObject &task)
     }
     updateApprovalPanel(view);
 
-    if (isFinalState(view->state)) {
+    if (R2AiResponse::isFinalState(view->state)) {
         if (view->state == QLatin1String("complete")) {
             static const QRegularExpression thinking(
                 QStringLiteral("<thinking>[\\s\\S]*?</thinking>"));
-            const QString captured = stripAnsi(view->assistantOutput).remove(thinking).trimmed();
+            const QString captured
+                = R2AiResponse::stripAnsi(view->assistantOutput).remove(thinking).trimmed();
             const QString reply = response.isEmpty() ? captured : response;
             if (reply.isEmpty() && !view->external) {
                 view->state = QStringLiteral("error");
@@ -2659,14 +2615,14 @@ void R2AIWidget::captureContext(TaskView *view, RVA address)
 {
     const bool fileOpen = !Core()->getOpenedFiles().isEmpty();
     view->context = {{"file_open", fileOpen}};
-    view->functionCount = stripAnsi(Core()->cmd("aflc")).trimmed();
+    view->functionCount = R2AiResponse::stripAnsi(Core()->cmd("aflc")).trimmed();
     bool hasCount = false;
     const int count = view->functionCount.toInt(&hasCount);
     if (hasCount) {
         view->context.insert("analyzed_functions", count);
     }
     if (fileOpen) {
-        view->binaryInfo = stripAnsi(Core()->cmd("i")).trimmed();
+        view->binaryInfo = R2AiResponse::stripAnsi(Core()->cmd("i")).trimmed();
         constexpr int maxInfoLength = 2048;
         if (view->binaryInfo.size() > maxInfoLength) {
             view->binaryInfo = view->binaryInfo.left(maxInfoLength)
@@ -2830,7 +2786,7 @@ bool R2AIWidget::runTaskAction(TaskView *view, const QString &command, const QSt
         return false;
     }
     actionInProgress = true;
-    const QString result = stripAnsi(Core()->cmd(command)).trimmed();
+    const QString result = R2AiResponse::stripAnsi(Core()->cmd(command)).trimmed();
     actionInProgress = false;
     const bool accepted = result == expected;
     view->actionError = accepted ? QString() : tr("r2ai did not accept the request.");

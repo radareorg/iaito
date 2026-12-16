@@ -2,8 +2,18 @@
 #define R2AICONNECTION_H
 
 #include <QCoreApplication>
+#include <QJsonDocument>
 #include <QList>
 #include <QString>
+
+namespace R2AiResponse {
+QString stripAnsi(QString text);
+QString normalizeNewlines(QString text);
+QString cleanOutput(const QString &text);
+QJsonDocument parseJsonObjectResult(const QString &result);
+int queuedTaskId(const QString &result);
+bool isFinalState(const QString &state);
+} // namespace R2AiResponse
 
 class TempConfig;
 

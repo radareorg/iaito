@@ -10,6 +10,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonObject>
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -61,6 +62,24 @@ class R2AiTests : public QObject
     }
 
 private slots:
+    void taskResponseParsing()
+    {
+        const QString json = QStringLiteral(R"({"state":"complete"})");
+        for (const QString &result : QStringList{json, "info\n" + json, json + "\ndone",
+                                                "info\n" + json + "\ndone"}) {
+            const auto response = R2AiResponse::parseJsonObjectResult(result);
+            QCOMPARE(response.object()["state"].toString(), QStringLiteral("complete"));
+        }
+        QVERIFY(R2AiResponse::parseJsonObjectResult("bad {invalid}").isNull());
+        QVERIFY(R2AiResponse::parseJsonObjectResult("[{}]").isNull());
+        QCOMPARE(R2AiResponse::queuedTaskId("\x1b[32m[async] task 27 queued\x1b[0m"), 27);
+        QCOMPARE(R2AiResponse::normalizeNewlines("a\r\nb\rc"), QStringLiteral("a\nb\nc"));
+        for (const auto *state : {"complete", "error", "cancelled", "stopped"}) {
+            QVERIFY(R2AiResponse::isFinalState(state));
+        }
+        QVERIFY(!R2AiResponse::isFinalState("running"));
+    }
+
     void initTestCase()
     {
         QVERIFY(home.isValid());
@@ -94,7 +113,8 @@ private slots:
 
     void init()
     {
-        if (QByteArray(QTest::currentTestFunction()) == "noPlugin") {
+        const QByteArray name = QTest::currentTestFunction();
+        if (name == "noPlugin" || name == "taskResponseParsing") {
             return;
         }
         const auto plugin = qEnvironmentVariable("IAITO_TEST_R2AI_PLUGIN");

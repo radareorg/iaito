@@ -3,6 +3,65 @@
 #include "core/Iaito.h"
 
 #include <QFileInfo>
+#include <QRegularExpression>
+
+namespace R2AiResponse {
+
+QString stripAnsi(QString text)
+{
+    static const QRegularExpression ansiPattern(QStringLiteral("\x1b\\[[0-?]*[ -/]*[@-~]"));
+    text.remove(ansiPattern);
+    return text;
+}
+
+QString normalizeNewlines(QString text)
+{
+    text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    text.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+    return text;
+}
+
+QString cleanOutput(const QString &text)
+{
+    return normalizeNewlines(stripAnsi(text));
+}
+
+QJsonDocument parseJsonObjectResult(const QString &result)
+{
+    // Allow status text on either side of one object, but reject JSON arrays.
+    QByteArray json = stripAnsi(result).toUtf8().trimmed();
+    if (json.startsWith('[') && QJsonDocument::fromJson(json).isArray()) {
+        return {};
+    }
+    const int begin = json.indexOf('{');
+    const int end = json.lastIndexOf('}');
+    if (begin >= 0 && end > begin) {
+        json = json.mid(begin, end - begin + 1);
+    }
+
+    QJsonParseError error;
+    QJsonDocument document = QJsonDocument::fromJson(json, &error);
+    if (error.error != QJsonParseError::NoError || !document.isObject()) {
+        return QJsonDocument();
+    }
+    return document;
+}
+
+int queuedTaskId(const QString &result)
+{
+    static const QRegularExpression queuedPattern(
+        QStringLiteral("\\[async\\]\\s+task\\s+(\\d+)\\s+queued"));
+    const QRegularExpressionMatch match = queuedPattern.match(stripAnsi(result));
+    return match.hasMatch() ? match.captured(1).toInt() : 0;
+}
+
+bool isFinalState(const QString &state)
+{
+    return state == QLatin1String("complete") || state == QLatin1String("error")
+           || state == QLatin1String("cancelled") || state == QLatin1String("stopped");
+}
+
+} // namespace R2AiResponse
 
 QList<R2AiConnection::Agent> R2AiConnection::agents()
 {
