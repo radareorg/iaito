@@ -95,6 +95,19 @@ bool IOModesController::allChangesComitted()
     return true;
 }
 
+bool IOModesController::commitChanges(QWidget *parent)
+{
+    Core()->commitWriteCache();
+    if (allChangesComitted()) {
+        return true;
+    }
+    QMessageBox::warning(
+        parent,
+        tr("Commit failed"),
+        tr("The cached writes could not be committed. The session will remain open."));
+    return false;
+}
+
 bool IOModesController::askCommitUnsavedChanges()
 {
     // Check if there are uncommitted changes
@@ -109,7 +122,7 @@ bool IOModesController::askCommitUnsavedChanges()
             (QMessageBox::StandardButtons) (QMessageBox::Save | QMessageBox::Discard
                                             | QMessageBox::Cancel));
         if (ret == QMessageBox::Save) {
-            Core()->commitWriteCache();
+            return commitChanges();
         } else if (ret == QMessageBox::Discard) {
             Core()->cmdRaw("wcr");
             emit Core() -> refreshCodeViews();

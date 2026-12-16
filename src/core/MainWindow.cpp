@@ -1161,8 +1161,8 @@ void MainWindow::initUI()
             widget->raiseMemoryWidget();
         });
     }
-    connect(ui->actionCommitChanges, &QAction::triggered, this, []() {
-        Core()->commitWriteCache();
+    connect(ui->actionCommitChanges, &QAction::triggered, this, [this]() {
+        ioModesController.commitChanges(this);
     });
     ui->actionCommitChanges->setEnabled(false);
     connect(Core(), &IaitoCore::ioCacheChanged, ui->actionCommitChanges, &QAction::setEnabled);
@@ -2866,12 +2866,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
     }
 
     if (choice == QMessageBox::Save && cachedWrites) {
-        core->commitWriteCache();
-        if (!ioModesController.allChangesComitted()) {
-            QMessageBox::warning(
-                this,
-                tr("Commit failed"),
-                tr("The cached writes could not be committed. The session will remain open."));
+        if (!ioModesController.commitChanges(this)) {
             event->ignore();
             return;
         }
