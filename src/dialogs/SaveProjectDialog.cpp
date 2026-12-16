@@ -62,15 +62,21 @@ void SaveProjectDialog::accept()
         ui->nameEdit->setFocus();
         return;
     }
+    const QString directory = QDir::toNativeSeparators(ui->projectsDirEdit->text());
+    const QString previous = Core()->getConfig("dir.projects");
+    const QString previousName = Core()->getConfig("prj.name");
+    Core()->setConfig("dir.projects", directory);
     TempConfig tempConfig;
-    Config()->setDirProjects(ui->projectsDirEdit->text().toUtf8().constData());
-    tempConfig.set("dir.projects", Config()->getDirProjects())
-        .set("prj.files", ui->filesCheckBox->isChecked())
+    tempConfig.set("prj.files", ui->filesCheckBox->isChecked())
         .set("prj.vc", ui->gitCheckBox->isChecked())
         .set("prj.zip", ui->zipCheckBox->isChecked())
         .set("prj.new", ui->newCheckBox->isChecked());
 
-    if (Core()->saveProject(projectName)) {
-        QDialog::accept();
+    if (!Core()->saveProject(projectName)) {
+        Core()->setConfig("dir.projects", previous);
+        Core()->setConfig("prj.name", previousName);
+        return;
     }
+    Config()->setDirProjects(Core()->getConfig("dir.projects"));
+    QDialog::accept();
 }

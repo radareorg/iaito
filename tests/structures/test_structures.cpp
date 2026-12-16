@@ -2,6 +2,7 @@
 #include "common/TempConfig.h"
 #include "common/TypeLayout.h"
 #include "core/Iaito.h"
+#include "dialogs/SaveProjectDialog.h"
 #include "widgets/HexdumpWidget.h"
 
 #include <QComboBox>
@@ -430,6 +431,27 @@ private slots:
         QVERIFY(QDir().rmdir(path));
         QVERIFY(Core()->saveProject("retry"));
         QVERIFY(QFileInfo(path).isFile());
+    }
+
+    void saveAsKeepsSelectedDirectory()
+    {
+        QTemporaryDir chosen;
+        QVERIFY(chosen.isValid());
+        TempConfig config;
+        config.set("dir.projects", temporary.path()).set("prj.vc", false);
+        Core()->cmd("o malloc://128");
+        SaveProjectDialog dialog(false);
+        dialog.findChild<QLineEdit *>("nameEdit")->setText("relocated");
+        dialog.findChild<QLineEdit *>("projectsDirEdit")->setText(chosen.path());
+        dialog.accept();
+        QCOMPARE(dialog.result(), int(QDialog::Accepted));
+        QCOMPARE(QDir(Core()->getConfig("dir.projects")), QDir(chosen.path()));
+        QCOMPARE(QDir(Config()->getDirProjects()), QDir(chosen.path()));
+        const QString path = chosen.filePath("relocated/iaito-memory-pins.json");
+        QVERIFY(QFile::remove(path));
+        QVERIFY(Core()->saveProject("relocated"));
+        QVERIFY(QFileInfo(path).isFile());
+        QVERIFY(!QFileInfo::exists(temporary.filePath("relocated")));
     }
 
     void wideAddressesAndProjectPersistence()
