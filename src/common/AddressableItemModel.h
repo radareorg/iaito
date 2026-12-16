@@ -68,6 +68,24 @@ signals:
     void filterChanged();
 
 protected:
+    template<typename T>
+    void setFilterValue(T &field, const T &value)
+    {
+        if (field == value) {
+            return;
+        }
+        emit filterAboutToChange();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+        beginFilterChange();
+        field = value;
+        endFilterChange(QSortFilterProxyModel::Direction::Rows);
+#else
+        field = value;
+        invalidateFilter();
+#endif
+        emit filterChanged();
+    }
+
     bool filterAcceptsRow(int row, const QModelIndex &parent) const override;
     bool filterAcceptsType(int row, const QModelIndex &parent) const;
 

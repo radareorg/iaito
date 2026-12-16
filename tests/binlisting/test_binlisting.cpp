@@ -36,6 +36,34 @@ private slots:
         Core()->initialize(false);
     }
 
+    void pinnedFilterBatchesHierarchyChanges()
+    {
+        QList<FunctionDescription> rows;
+        for (int i = 0; i < 10; ++i) {
+            FunctionDescription function;
+            function.offset = i;
+            function.name = QStringLiteral("function%1").arg(i);
+            if (i % 2) {
+                function.pin = QStringLiteral("pinned");
+            }
+            rows.append(function);
+        }
+        QSet<RVA> imports;
+        RVA main = RVA_INVALID;
+        FunctionModel source(&rows, &imports, &main, false, {}, {});
+        FunctionSortFilterProxyModel filter(&source);
+        NameListModel names(&filter, FunctionModel::NameColumn);
+        QSignalSpy resets(&names, &QAbstractItemModel::modelReset);
+        filter.setPinnedOnly(true);
+        QCOMPARE(filter.rowCount(), 5);
+        QCOMPARE(resets.count(), 1);
+        filter.setPinnedOnly(true);
+        QCOMPARE(resets.count(), 1);
+        filter.setPinnedOnly(false);
+        QCOMPARE(filter.rowCount(), 10);
+        QCOMPARE(resets.count(), 2);
+    }
+
     void importOrder()
     {
         QList<FunctionDescription> rows{FunctionDescription{}, FunctionDescription{}};

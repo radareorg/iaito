@@ -432,20 +432,7 @@ FunctionSortFilterProxyModel::FunctionSortFilterProxyModel(
 
 void FunctionSortFilterProxyModel::setPinnedOnly(bool enabled)
 {
-    if (pinnedOnlyEnabled == enabled) {
-        return;
-    }
-#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
-    beginFilterChange();
-    pinnedOnlyEnabled = enabled;
-    endFilterChange(QSortFilterProxyModel::Direction::Rows);
-#else
-    pinnedOnlyEnabled = enabled;
-    QT_WARNING_PUSH
-    QT_WARNING_DISABLE_DEPRECATED
-    invalidateFilter();
-    QT_WARNING_POP
-#endif
+    setFilterValue(pinnedOnlyEnabled, enabled);
 }
 
 bool FunctionSortFilterProxyModel::filterAcceptsRow(int row, const QModelIndex &parent) const
