@@ -833,9 +833,11 @@ void NewFileDialog::loadFile(const QString &filename)
 void NewFileDialog::loadProject(const QString &project)
 {
     MainWindow *main = mobilePage ? this->main : new MainWindow();
-    main->openProject(project);
-
-    close();
+    if (main->openProject(project)) {
+        close();
+    } else if (!mobilePage) {
+        main->deleteLater();
+    }
 }
 
 void NewFileDialog::loadShellcode(const QString &shellcode, const int size)

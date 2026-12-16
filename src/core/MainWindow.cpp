@@ -2647,20 +2647,21 @@ void MainWindow::displayInitialOptionsDialog(
     }
 }
 
-void MainWindow::openProject(const QString &project_name)
+bool MainWindow::openProject(const QString &project_name)
 {
     if (!IaitoCore::isProjectNameValid(project_name)) {
         QMessageBox::critical(this, tr("Error"), tr("Invalid project name."));
-        return;
+        return false;
     }
 
-    QString filename = core->cmdRaw("Pi " + project_name);
-    setFilename(filename.trimmed());
-
-    core->openProject(project_name);
+    const QString filename = core->cmdRaw("Pi " + project_name).trimmed();
+    if (!core->openProject(project_name)) {
+        return false;
+    }
+    setFilename(filename);
     updateSaveProjectAction();
-
     finalizeOpen();
+    return true;
 }
 
 void MainWindow::finalizeOpen()

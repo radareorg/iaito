@@ -397,6 +397,22 @@ private slots:
         QCOMPARE(layout.links().firstKey(), quint64(0x20000000000001));
     }
 
+    void rejectMissingProject()
+    {
+        TempConfig config;
+        config.set("dir.projects", temporary.path());
+        const bool dirty = Core()->isProjectDirty();
+        const QString types = Core()->cmdRaw("tk");
+        QTimer::singleShot(0, [] {
+            if (auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                dialog->accept();
+            }
+        });
+        QVERIFY(!Core()->openProject("missing"));
+        QCOMPARE(Core()->isProjectDirty(), dirty);
+        QCOMPARE(Core()->cmdRaw("tk"), types);
+    }
+
     void failedPinsWriteCanBeRetried()
     {
         TempConfig config;
@@ -444,7 +460,7 @@ private slots:
         QVERIFY(QFileInfo::exists(temporary.filePath("pins/iaito-memory-pins.json")));
         clearPins();
         QVERIFY(Core()->getCommandAnnotation(address + 64).isEmpty());
-        Core()->openProject("pins");
+        QVERIFY(Core()->openProject("pins"));
         TypeLayout layout;
         layout.load(Core()->cmdRaw("tk"), 8);
         QCOMPARE(layout.links().value(address), QString("Packet"));
@@ -458,7 +474,7 @@ private slots:
         Core()->cmd("o malloc://128 0x20000000000001");
         QVERIFY(Core()->saveProject("pins"));
         QVERIFY(saved.last().at(0).toBool());
-        Core()->openProject("pins");
+        QVERIFY(Core()->openProject("pins"));
         layout.load(Core()->cmdRaw("tk"), 8);
         QVERIFY(layout.links().isEmpty());
         QVERIFY(Core()->getCommandAnnotation(address + 64).isEmpty());

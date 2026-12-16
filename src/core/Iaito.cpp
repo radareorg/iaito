@@ -5300,25 +5300,44 @@ void IaitoCore::loadPDB(const QString &file)
     cmdRaw0(QStringLiteral("idp ") + sanitizeStringForCommand(file));
 }
 
+static QString projectPath(const QString &root, const QString &name)
+{
+    QString path = QDir::fromNativeSeparators(root);
+    if (path.startsWith("~/")) {
+        path.replace(0, 1, QDir::homePath());
+    }
+    return QDir(path).filePath(name);
+}
+
 static QString memoryPinsProjectPath(const QString &root, const QString &name)
 {
-    QString path = QDir(root).filePath(name);
+    QString path = projectPath(root, name);
     if (QFileInfo(path).isFile()) {
         path += QStringLiteral(".d");
     }
     return QDir(path).filePath(QStringLiteral("iaito-memory-pins.json"));
 }
 
-void IaitoCore::openProject(const QString &name)
+bool IaitoCore::openProject(const QString &name)
 {
     if (!isProjectNameValid(name)) {
         QMessageBox::critical(nullptr, tr("Error"), tr("Invalid project name."));
-        return;
+        return false;
     }
 
-    const QString pinsPath = memoryPinsProjectPath(getConfig("dir.projects"), name);
-    bool ok = cmdRaw0(QStringLiteral("'P ") + name); //  + "@e:scr.interactive=false");
+    // Loading can close the active session before r2 notices a missing project.
+    const QString root = getConfig("dir.projects");
+    const QString path = projectPath(root, name);
+    const auto readable = [](const QString &file) {
+        const QFileInfo info(file);
+        return info.isFile() && info.isReadable();
+    };
+    const bool available = readable(path) || readable(QDir(path).filePath("prj.bin"))
+                           || readable(QDir(path).filePath("rc.r2"));
+    const bool wasDirty = isProjectDirty();
+    const bool ok = available && cmdRaw0(QStringLiteral("'P ") + name);
     if (ok) {
+        const QString pinsPath = memoryPinsProjectPath(root, name);
         notes = QString::fromUtf8(QByteArray::fromBase64(cmdRaw("Pnj").toUtf8()));
         // Some r2 binary project versions omit types, type links and command metadata.
         QFile file(pinsPath);
@@ -5372,12 +5391,14 @@ void IaitoCore::openProject(const QString &name)
             }
         }
     } else {
+        if (wasDirty && !isProjectDirty()) {
+            CORE_LOCK();
+            R_DIRTY_SET(core->config);
+        }
         QMessageBox::critical(
-            nullptr, tr("Error"), tr("Cannot open project. See console for details"));
+            nullptr, tr("Error"), tr("Cannot open project. Check the project files and console."));
     }
-    // QString notes =
-    // QString::fromUtf8(QByteArray::fromBase64(cmdRaw("Pnj").toUtf8()));
-    // TODO: do something with the notes
+    return ok;
 }
 
 bool IaitoCore::saveProject(const QString &name)

@@ -582,7 +582,7 @@ public:
 
     /* Projects */
     QStringList getProjectNames();
-    void openProject(const QString &name);
+    bool openProject(const QString &name);
     bool saveProject(const QString &name);
     void deleteProject(const QString &name);
     bool isProjectDirty();

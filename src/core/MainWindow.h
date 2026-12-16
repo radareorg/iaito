@@ -102,7 +102,7 @@ public:
     void closeNewFileDialog();
 
     void openNewFile(InitialOptions &options, bool skipOptionsDialog = false);
-    void openProject(const QString &project_name);
+    bool openProject(const QString &project_name);
     void openCurrentCore(InitialOptions &options, bool skipOptionsDialog = false);
 
     /**

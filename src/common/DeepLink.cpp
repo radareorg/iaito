@@ -122,12 +122,6 @@ void openFile(MainWindow *main, const QString &path, const Params &p)
     main->openNewFile(options, true);
 }
 
-void openProject(MainWindow *main, const QString &name, const Params &p)
-{
-    scheduleApply(main, p);
-    main->openProject(name);
-}
-
 void openBytes(MainWindow *main, const QString &hex, const Params &p)
 {
     QString clean = hex;
@@ -235,7 +229,11 @@ bool handle(MainWindow *main, const QString &uri)
         }
         openFile(main, path, p);
     } else if (host == QStringLiteral("project")) {
-        openProject(main, stripLeadingSlash(path), p);
+        if (!main->openProject(stripLeadingSlash(path))) {
+            return false;
+        }
+        // finalizeOpen queues uiReady, so connect only after a successful open.
+        scheduleApply(main, p);
     } else if (host == QStringLiteral("sha256")) {
         openHash(main, stripLeadingSlash(path), p);
     } else if (host == QStringLiteral("bytes")) {
