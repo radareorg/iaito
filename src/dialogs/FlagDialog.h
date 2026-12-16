@@ -1,7 +1,7 @@
 #ifndef FLAGDIALOG_H
 #define FLAGDIALOG_H
 
-#include "core/IaitoCommon.h"
+#include "core/IaitoTypes.h"
 #include <functional>
 #include <memory>
 #include <tuple>

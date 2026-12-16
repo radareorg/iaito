@@ -1,7 +1,7 @@
 #ifndef HEXDUMPRANGEDIALOG_H
 #define HEXDUMPRANGEDIALOG_H
 
-#include "core/IaitoCommon.h"
+#include "core/IaitoTypes.h"
 #include <QDialog>
 
 namespace Ui {

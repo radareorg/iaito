@@ -1,7 +1,7 @@
 #ifndef BASICINSTRUCTIONHIGHLIGHTER_H
 #define BASICINSTRUCTIONHIGHLIGHTER_H
 
-#include "IaitoCommon.h"
+#include "IaitoTypes.h"
 #include <map>
 #include <QColor>
 

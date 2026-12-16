@@ -2,7 +2,7 @@
 #define FUNCTIONDETAILSDIALOG_H
 
 #include "common/ResponsiveDialog.h"
-#include "core/IaitoCommon.h"
+#include "core/IaitoTypes.h"
 
 #include <QJsonObject>
 #include <QMap>

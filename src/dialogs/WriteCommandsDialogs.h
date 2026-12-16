@@ -1,7 +1,7 @@
 #ifndef WRITECOMMANDSDIALOGS_H
 #define WRITECOMMANDSDIALOGS_H
 
-#include "IaitoCommon.h"
+#include "IaitoTypes.h"
 #include <QDialog>
 
 namespace Ui {

@@ -1,7 +1,7 @@
 #ifndef COLORPICKERMENU_H
 #define COLORPICKERMENU_H
 
-#include "core/IaitoCommon.h"
+#include "core/IaitoTypes.h"
 #include <QMenu>
 #include <QString>
 

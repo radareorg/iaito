@@ -1,4 +1,5 @@
 #include "Configuration.h"
+#include "core/Iaito.h"
 #include <QAbstractItemView>
 #include <QApplication>
 #include <QDir>

@@ -1,7 +1,7 @@
 #ifndef IAITO_DEEPLINK_H
 #define IAITO_DEEPLINK_H
 
-#include "core/IaitoCommon.h"
+#include "core/IaitoTypes.h"
 
 #include <QString>
 

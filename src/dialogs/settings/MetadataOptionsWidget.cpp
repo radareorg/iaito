@@ -1,3 +1,4 @@
+#include "core/Iaito.h"
 #include "MetadataOptionsWidget.h"
 #include "ui_MetadataOptionsWidget.h"
 

@@ -1,7 +1,7 @@
 #ifndef SWITCHJUMPTABLEDIALOG_H
 #define SWITCHJUMPTABLEDIALOG_H
 
-#include "core/IaitoCommon.h"
+#include "core/IaitoTypes.h"
 
 #include <QDialog>
 

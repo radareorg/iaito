@@ -5,7 +5,7 @@
 #include <QAbstractItemModel>
 #include <QSortFilterProxyModel>
 
-#include "core/IaitoCommon.h"
+#include "core/IaitoTypes.h"
 
 class IAITO_EXPORT AddressableItemModelI
 {

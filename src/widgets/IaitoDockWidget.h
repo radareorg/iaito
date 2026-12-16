@@ -2,7 +2,7 @@
 #define IAITOWIDGET_H
 
 #include "common/RefreshDeferrer.h"
-#include "core/IaitoCommon.h"
+#include "core/IaitoTypes.h"
 
 #include <QDockWidget>
 

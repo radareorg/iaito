@@ -1,7 +1,7 @@
 #ifndef DATAANALYSIS_H
 #define DATAANALYSIS_H
 
-#include "core/IaitoCommon.h"
+#include "core/IaitoTypes.h"
 
 #include <array>
 #include <functional>

@@ -5,6 +5,8 @@
 #include <QObject>
 #include <QtPlugin>
 
+class QLabel;
+
 class IaitoSamplePlugin : public QObject, IaitoPlugin
 {
     Q_OBJECT
@@ -26,7 +28,7 @@ class IaitoSamplePluginWidget : public IaitoDockWidget
     Q_OBJECT
 
 public:
-    explicit IaitoSamplePluginWidget(MainWindow *main, QAction *action);
+    explicit IaitoSamplePluginWidget(MainWindow *main);
 
 private:
     QLabel *text;

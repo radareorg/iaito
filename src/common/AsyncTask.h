@@ -2,7 +2,7 @@
 #ifndef ASYNCTASK_H
 #define ASYNCTASK_H
 
-#include "core/IaitoCommon.h"
+#include "core/IaitoTypes.h"
 
 #include <atomic>
 #include <condition_variable>

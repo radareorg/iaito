@@ -2,7 +2,8 @@
 #ifndef IAITO_INITIALOPTIONS_H
 #define IAITO_INITIALOPTIONS_H
 
-#include "core/Iaito.h"
+#include "core/IaitoTypes.h"
+#include <QList>
 
 /**
  * @brief The CommandDescription struct is a pair of a radare2 command and its

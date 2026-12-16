@@ -2,7 +2,7 @@
 #define R2AI_DECOMPILER_H
 
 #include "Decompiler.h"
-#include "IaitoCommon.h"
+#include "IaitoTypes.h"
 
 #include <QHash>
 #include <QObject>

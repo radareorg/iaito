@@ -2,7 +2,7 @@
 #ifndef TEMPCONFIG_H
 #define TEMPCONFIG_H
 
-#include "core/IaitoCommon.h"
+#include "core/IaitoTypes.h"
 
 #include <QMap>
 #include <QString>

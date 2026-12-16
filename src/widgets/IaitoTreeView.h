@@ -1,7 +1,7 @@
 #ifndef IAITOTREEVIEW_H
 #define IAITOTREEVIEW_H
 
-#include "core/IaitoCommon.h"
+#include "core/IaitoTypes.h"
 
 #include <memory>
 #include <QAbstractItemView>

@@ -2,7 +2,7 @@
 #define R2ANOTES_DECOMPILER_H
 
 #include "Decompiler.h"
-#include "IaitoCommon.h"
+#include "IaitoTypes.h"
 #include "R2Task.h"
 
 #include <QObject>

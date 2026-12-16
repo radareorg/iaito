@@ -1,7 +1,7 @@
 #ifndef IAITO_TEXTEDIT_DIALOG_H
 #define IAITO_TEXTEDIT_DIALOG_H
 
-#include "core/IaitoCommon.h"
+#include "core/IaitoTypes.h"
 #include <QAction>
 #include <QDialog>
 #include <QDialogButtonBox>

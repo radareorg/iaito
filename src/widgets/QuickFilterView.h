@@ -2,7 +2,7 @@
 #ifndef QUICKFILTERVIEW_H
 #define QUICKFILTERVIEW_H
 
-#include "core/IaitoCommon.h"
+#include "core/IaitoTypes.h"
 
 #include <memory>
 

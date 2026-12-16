@@ -4,7 +4,7 @@
 #include <memory>
 #include <QDialog>
 
-#include "core/IaitoCommon.h"
+#include "core/IaitoTypes.h"
 
 namespace Ui {
 class CommentsDialog;

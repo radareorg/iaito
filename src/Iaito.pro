@@ -418,6 +418,7 @@ HEADERS  += \
     common/R2Shims.h \
     core/GuiCorePlugin.h \
     core/Iaito.h \
+    core/IaitoTypes.h \
     core/IaitoCommon.h \
     core/IaitoDescriptions.h \
     dialogs/EditStringDialog.h \

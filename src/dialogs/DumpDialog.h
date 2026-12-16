@@ -1,7 +1,7 @@
 #ifndef DUMPDIALOG_H
 #define DUMPDIALOG_H
 
-#include "IaitoCommon.h"
+#include "IaitoTypes.h"
 #include <QDialog>
 
 namespace Ui {

@@ -1,5 +1,6 @@
 #include "common/Configuration.h"
 #include "common/R2AiConnection.h"
+#include "core/Iaito.h"
 #include "dialogs/R2AiSettingsDialog.h"
 #include "widgets/R2AIWidget.h"
 

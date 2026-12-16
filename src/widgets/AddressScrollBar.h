@@ -2,7 +2,7 @@
 #define ADDRESSSCROLLBAR_H
 
 #include "common/Configuration.h"
-#include "core/IaitoCommon.h"
+#include "core/IaitoTypes.h"
 
 #include <QElapsedTimer>
 #include <QScrollBar>

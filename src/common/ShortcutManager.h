@@ -1,7 +1,7 @@
 #ifndef SHORTCUTMANAGER_H
 #define SHORTCUTMANAGER_H
 
-#include "core/IaitoCommon.h"
+#include "core/IaitoTypes.h"
 #include <QHash>
 #include <QKeySequence>
 #include <QList>

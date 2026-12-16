@@ -2,7 +2,8 @@
 #ifndef IAITO_JSON_H
 #define IAITO_JSON_H
 
-#include "core/Iaito.h"
+#include "core/IaitoTypes.h"
+#include <QVariant>
 
 #include <QJsonValue>
 

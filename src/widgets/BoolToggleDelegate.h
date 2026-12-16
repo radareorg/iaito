@@ -1,7 +1,7 @@
 #ifndef BOOLTOGGGLEDELEGATE_H
 #define BOOLTOGGGLEDELEGATE_H
 
-#include "core/IaitoCommon.h"
+#include "core/IaitoTypes.h"
 
 #include <QStyledItemDelegate>
 

@@ -1,7 +1,7 @@
 #ifndef IAITOTREEWIDGET_H
 #define IAITOTREEWIDGET_H
 
-#include "core/IaitoCommon.h"
+#include "core/IaitoTypes.h"
 
 #include <QStatusBar>
 #include <QVBoxLayout>

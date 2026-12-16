@@ -5,7 +5,7 @@
 #ifndef DESCRIPTIONS_H
 #define DESCRIPTIONS_H
 
-#include "core/IaitoCommon.h"
+#include "core/IaitoTypes.h"
 #include <QColor>
 #include <QList>
 #include <QMetaType>

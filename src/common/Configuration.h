@@ -1,7 +1,12 @@
 #ifndef CONFIGURATION_H
 #define CONFIGURATION_H
 
-#include <core/Iaito.h>
+#include "core/IaitoTypes.h"
+#include <QColor>
+#include <QHash>
+#include <QLocale>
+#include <QPalette>
+#include <QPoint>
 #include <QFont>
 #include <QSettings>
 

@@ -2,6 +2,7 @@
 #define OPTIONSDIALOG_H
 
 #include "common/InitialOptions.h"
+#include "core/IaitoDescriptions.h"
 #include <memory>
 #include <QCheckBox>
 #include <QDialog>

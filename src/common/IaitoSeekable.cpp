@@ -1,4 +1,5 @@
 #include "IaitoSeekable.h"
+#include "core/Iaito.h"
 
 IaitoSeekable::IaitoSeekable(QObject *parent)
     : QObject(parent)

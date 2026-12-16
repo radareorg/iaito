@@ -1,7 +1,7 @@
 #ifndef ASSEMBLERDIALOG_H
 #define ASSEMBLERDIALOG_H
 
-#include "core/IaitoCommon.h"
+#include "core/IaitoTypes.h"
 
 #include <QDialog>
 #include <QList>

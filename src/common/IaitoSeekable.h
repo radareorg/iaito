@@ -1,6 +1,7 @@
 #pragma once
 
-#include "core/Iaito.h"
+#include "core/IaitoTypes.h"
+#include <QObject>
 #include <QVector>
 
 class MainWindow;
