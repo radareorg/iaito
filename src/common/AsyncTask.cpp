@@ -1,12 +1,13 @@
 
 #include "AsyncTask.h"
 
+#include <chrono>
+
 AsyncTask::AsyncTask()
     : QObject(nullptr)
     , QRunnable()
 {
     setAutoDelete(false);
-    running = false;
 }
 
 AsyncTask::~AsyncTask()
@@ -16,17 +17,43 @@ AsyncTask::~AsyncTask()
 
 void AsyncTask::wait()
 {
-    runningMutex.lock();
-    runningMutex.unlock();
+    std::unique_lock lock(stateMutex);
+    completed.wait(lock, [this] { return !running; });
 }
 
 bool AsyncTask::wait(int timeout)
 {
-    bool r = runningMutex.tryLock(timeout);
-    if (r) {
-        runningMutex.unlock();
+    if (timeout < 0) {
+        wait();
+        return true;
     }
-    return r;
+    std::unique_lock lock(stateMutex);
+    return completed.wait_for(
+        lock, std::chrono::milliseconds(timeout), [this] { return !running; });
+}
+
+bool AsyncTask::isRunning() const
+{
+    std::lock_guard lock(stateMutex);
+    return running;
+}
+
+QString AsyncTask::getLog() const
+{
+    std::lock_guard lock(stateMutex);
+    return logBuffer;
+}
+
+QElapsedTimer AsyncTask::getTimer() const
+{
+    std::lock_guard lock(stateMutex);
+    return timer;
+}
+
+qint64 AsyncTask::getElapsedTime() const
+{
+    const auto snapshot = getTimer();
+    return snapshot.isValid() ? snapshot.elapsed() : 0;
 }
 
 void AsyncTask::interrupt()
@@ -36,41 +63,53 @@ void AsyncTask::interrupt()
 
 void AsyncTask::prepareRun()
 {
+    std::unique_lock lock(stateMutex);
+    completed.wait(lock, [this] { return !running; });
+    // Queueing counts as running, including time spent waiting for a worker.
+    running = true;
     interrupted = false;
-    wait();
+    logBuffer.clear();
     timer.start();
 }
 
 void AsyncTask::run()
 {
-    runningMutex.lock();
-
-    running = true;
-
-    logBuffer.clear();
-    emit logChanged(logBuffer);
-    runTask();
-
-    running = false;
-
+    emit logChanged({});
+    if (!isInterrupted()) {
+        runTask();
+    }
+    {
+        std::lock_guard lock(stateMutex);
+        running = false;
+        completed.notify_all();
+    }
     emit finished();
-
-    runningMutex.unlock();
 }
 
 void AsyncTask::log(QString s)
 {
-    logBuffer += s.append(QLatin1Char('\n'));
-    emit logChanged(logBuffer);
+    QString snapshot;
+    {
+        std::lock_guard lock(stateMutex);
+        logBuffer += s.append(QLatin1Char('\n'));
+        snapshot = logBuffer;
+    }
+    emit logChanged(snapshot);
 }
 
 AsyncTaskManager::AsyncTaskManager(QObject *parent)
     : QObject(parent)
 {
     threadPool = new QThreadPool(this);
+#if QT_VERSION >= 0x050a00
+    threadPool->setStackSize(R2THREAD_STACK_SIZE);
+#endif
 }
 
-AsyncTaskManager::~AsyncTaskManager() {}
+AsyncTaskManager::~AsyncTaskManager()
+{
+    threadPool->waitForDone();
+}
 
 void AsyncTaskManager::start(AsyncTask::Ptr task)
 {
@@ -82,9 +121,6 @@ void AsyncTaskManager::start(AsyncTask::Ptr task)
         tasks.removeOne(weakPtr);
         emit tasksChanged();
     });
-#if QT_VERSION >= 0x050a00
-    threadPool->setStackSize(R2THREAD_STACK_SIZE);
-#endif
     threadPool->start(task.data());
     emit tasksChanged();
 }

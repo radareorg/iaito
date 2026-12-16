@@ -1,3 +1,4 @@
+#include <QSemaphore>
 #include "common/Configuration.h"
 #include "common/DecompileTask.h"
 #include "common/R2DecaiDecompiler.h"
@@ -217,6 +218,37 @@ private slots:
         std::unique_ptr<RCodeMeta, decltype(&r_codemeta_free)> code(
             task->takeCode(), &r_codemeta_free);
         QVERIFY(code);
+    }
+
+    void queuedTaskWaitAndCancellation()
+    {
+        class Work : public AsyncTask
+        {
+        public:
+            QSemaphore entered;
+            QSemaphore resume;
+            void runTask() override
+            {
+                entered.release();
+                resume.tryAcquire(1, 3000);
+            }
+        };
+        AsyncTaskManager manager;
+        manager.findChild<QThreadPool *>()->setMaxThreadCount(1);
+        auto first = QSharedPointer<Work>::create();
+        auto second = QSharedPointer<Work>::create();
+        manager.start(first);
+        QVERIFY(first->entered.tryAcquire(1, 2000));
+        manager.start(second);
+        QVERIFY(second->isRunning());
+        QVERIFY(!second->wait(10));
+        second->interrupt();
+        second->interrupt();
+        QVERIFY(!first->isInterrupted());
+        first->resume.release();
+        QVERIFY(second->wait(2000));
+        QVERIFY(!second->entered.tryAcquire());
+        QVERIFY(!second->isRunning());
     }
 
     void backgroundDecompilationOwnership_data()

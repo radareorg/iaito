@@ -5,6 +5,8 @@
 #include "core/IaitoCommon.h"
 
 #include <atomic>
+#include <condition_variable>
+#include <mutex>
 #include <QElapsedTimer>
 #include <QList>
 #include <QMutex>
@@ -35,11 +37,11 @@ public:
     bool wait(int timeout);
     virtual void interrupt();
     bool isInterrupted() { return interrupted; }
-    bool isRunning() { return running; }
+    bool isRunning() const;
 
-    const QString &getLog() { return logBuffer; }
-    const QElapsedTimer &getTimer() { return timer; }
-    qint64 getElapsedTime() { return timer.isValid() ? timer.elapsed() : 0; }
+    QString getLog() const;
+    QElapsedTimer getTimer() const;
+    qint64 getElapsedTime() const;
 
     virtual QString getTitle() { return QString(); }
 
@@ -53,9 +55,10 @@ signals:
     void logChanged(const QString &log);
 
 private:
-    bool running;
+    bool running = false;
     std::atomic_bool interrupted = false;
-    QMutex runningMutex;
+    mutable std::mutex stateMutex;
+    std::condition_variable completed;
 
     QElapsedTimer timer;
     QString logBuffer;
