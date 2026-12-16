@@ -1,5 +1,6 @@
 #include "common/Configuration.h"
 #include "common/TempConfig.h"
+#include "common/References.h"
 #include "core/Iaito.h"
 #include "menus/DisassemblyContextMenu.h"
 #include "widgets/DisassemblyWidget.h"
@@ -71,6 +72,20 @@ class DisassemblyTests : public QObject
     }
 
 private slots:
+    void referenceSelection()
+    {
+        const QList<XrefDescription> refs{
+            {1, {}, 1, "self", "CALL"},
+            {1, {}, 2, "fallback", "CALL"},
+            {1, {}, 0xab, "sym.target + 4", "CODE"}};
+        QCOMPARE(References::targetForToken(1, "[Sym.Target]", refs), RVA(0xab));
+        QCOMPARE(References::targetForToken(1, "0x000000ab", refs), RVA(0xab));
+        QCOMPARE(References::targetForToken(1, "ab", refs), RVA(0xab));
+        QCOMPARE(References::targetForToken(1, " ", refs), RVA_INVALID);
+        QCOMPARE(References::targetForToken(1, "self", refs), RVA(2));
+        QCOMPARE(References::targetForToken(1, "self", {refs.first()}), RVA_INVALID);
+    }
+
     void initTestCase()
     {
         // Avoid animated overlay scrollbars in the pixel comparisons.

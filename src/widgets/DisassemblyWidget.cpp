@@ -1,3 +1,4 @@
+#include "common/References.h"
 #include "DisassemblyWidget.h"
 #include "AddressScrollBar.h"
 #include "common/Configuration.h"
@@ -183,36 +184,6 @@ static QString wordAtCursor(QTextCursor cursor)
 {
     cursor.select(QTextCursor::WordUnderCursor);
     return cursor.selectedText();
-}
-
-static QString normalizedActionToken(const QString &token)
-{
-    QString result = token;
-    result.replace("\xc2\xa0", " ");
-    result = result.trimmed().toLower();
-    result.remove(QRegularExpression(QStringLiteral(R"(^[^\w.:]+|[^\w.:]+$)")));
-    return result;
-}
-
-static bool tokenMatchesXrefTarget(const QString &token, const XrefDescription &xref)
-{
-    const QString normalizedToken = normalizedActionToken(token);
-    if (normalizedToken.isEmpty()) {
-        return false;
-    }
-
-    const QString address = RAddressString(xref.to).toLower();
-    const QString addressNoPrefix = QString::number(xref.to, 16).toLower();
-    const QString targetName = normalizedActionToken(xref.to_str);
-
-    return normalizedToken == address || normalizedToken == addressNoPrefix
-           || (!targetName.isEmpty()
-               && (normalizedToken == targetName || targetName.startsWith(normalizedToken + " ")));
-}
-
-static bool xrefIsCall(const XrefDescription &xref)
-{
-    return xref.type.contains(QStringLiteral("call"), Qt::CaseInsensitive);
 }
 
 DisassemblyWidget::DisassemblyWidget(MainWindow *main)
@@ -1826,23 +1797,10 @@ QList<XrefDescription> DisassemblyWidget::getOutgoingXRefs(RVA offset)
 
 RVA DisassemblyWidget::xrefTargetForToken(RVA offset, const QString &token)
 {
-    if (normalizedActionToken(token).isEmpty()) {
+    if (token.trimmed().isEmpty()) {
         return RVA_INVALID;
     }
-
-    const QList<XrefDescription> refs = getOutgoingXRefs(offset);
-    for (const XrefDescription &ref : refs) {
-        if (ref.to != RVA_INVALID && ref.to != offset && tokenMatchesXrefTarget(token, ref)) {
-            return ref.to;
-        }
-    }
-    for (const XrefDescription &ref : refs) {
-        if (ref.to != RVA_INVALID && ref.to != offset && xrefIsCall(ref)) {
-            return ref.to;
-        }
-    }
-
-    return RVA_INVALID;
+    return References::targetForToken(offset, token, getOutgoingXRefs(offset));
 }
 
 RVA DisassemblyWidget::tokenTarget(const QTextCursor &cursor)

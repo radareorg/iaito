@@ -1,3 +1,4 @@
+#include "common/References.h"
 #include "DisassemblerGraphView.h"
 #include "common/BasicBlockHighlighter.h"
 #include "common/BasicInstructionHighlighter.h"
@@ -51,36 +52,6 @@ static RVA addressFromBlockContentLine(const QString &line)
     bool ok = false;
     const RVA address = match.captured(2).toULongLong(&ok, 16);
     return ok ? address : RVA_INVALID;
-}
-
-static QString normalizedActionToken(const QString &token)
-{
-    QString result = token;
-    result.replace("\xc2\xa0", " ");
-    result = result.trimmed().toLower();
-    result.remove(QRegularExpression(QStringLiteral(R"(^[^\w.:]+|[^\w.:]+$)")));
-    return result;
-}
-
-static bool tokenMatchesXrefTarget(const QString &token, const XrefDescription &xref)
-{
-    const QString normalizedToken = normalizedActionToken(token);
-    if (normalizedToken.isEmpty()) {
-        return false;
-    }
-
-    const QString address = RAddressString(xref.to).toLower();
-    const QString addressNoPrefix = QString::number(xref.to, 16).toLower();
-    const QString targetName = normalizedActionToken(xref.to_str);
-
-    return normalizedToken == address || normalizedToken == addressNoPrefix
-           || (!targetName.isEmpty()
-               && (normalizedToken == targetName || targetName.startsWith(normalizedToken + " ")));
-}
-
-static bool xrefIsCall(const XrefDescription &xref)
-{
-    return xref.type.contains(QStringLiteral("call"), Qt::CaseInsensitive);
 }
 
 static std::unordered_map<ut64, ut64> instructionSizesForBlock(
@@ -1597,23 +1568,10 @@ QList<XrefDescription> DisassemblerGraphView::getOutgoingXRefs(RVA offset)
 
 RVA DisassemblerGraphView::xrefTargetForToken(Instr *instr, const QString &token)
 {
-    if (!instr || instr->addr == RVA_INVALID || normalizedActionToken(token).isEmpty()) {
+    if (!instr || instr->addr == RVA_INVALID || token.trimmed().isEmpty()) {
         return RVA_INVALID;
     }
-
-    const QList<XrefDescription> refs = getOutgoingXRefs(instr->addr);
-    for (const XrefDescription &ref : refs) {
-        if (ref.to != RVA_INVALID && ref.to != instr->addr && tokenMatchesXrefTarget(token, ref)) {
-            return ref.to;
-        }
-    }
-    for (const XrefDescription &ref : refs) {
-        if (ref.to != RVA_INVALID && ref.to != instr->addr && xrefIsCall(ref)) {
-            return ref.to;
-        }
-    }
-
-    return RVA_INVALID;
+    return References::targetForToken(instr->addr, token, getOutgoingXRefs(instr->addr));
 }
 
 RVA DisassemblerGraphView::xrefTargetForTokenAt(Instr *instr, int x)
