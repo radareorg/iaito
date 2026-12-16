@@ -4,6 +4,7 @@
 
 #include "core/IaitoCommon.h"
 
+#include <atomic>
 #include <QElapsedTimer>
 #include <QList>
 #include <QMutex>
@@ -53,7 +54,7 @@ signals:
 
 private:
     bool running;
-    bool interrupted;
+    std::atomic_bool interrupted = false;
     QMutex runningMutex;
 
     QElapsedTimer timer;

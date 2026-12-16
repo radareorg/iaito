@@ -2,7 +2,8 @@
 #define RUNSCRIPTTHREAD_H
 
 #include "common/AsyncTask.h"
-#include "core/Iaito.h"
+
+class R2Task;
 
 class RunScriptTask : public AsyncTask
 {
@@ -23,6 +24,8 @@ protected:
 
 private:
     QString fileName;
+    QMutex taskMutex;
+    R2Task *activeTask = nullptr;
 };
 
 #endif // RUNSCRIPTTHREAD_H
