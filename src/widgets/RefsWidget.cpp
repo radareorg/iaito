@@ -160,6 +160,7 @@ RefsWidget::RefsWidget(MainWindow *main)
     setModels(refsProxyModel, -1, RefsListModel::TypeColumn);
     ui->treeView->sortByColumn(RefsListModel::FromColumn, Qt::AscendingOrder);
 
+    refreshDeferrer = createRefreshDeferrer([this]() { refreshRefs(); });
     connect(Core(), &IaitoCore::seekChanged, this, &RefsWidget::refreshRefs);
     connect(Core(), &IaitoCore::codeRebased, this, &RefsWidget::refreshRefs);
     connect(Core(), &IaitoCore::refreshAll, this, &RefsWidget::refreshRefs);
@@ -176,6 +177,9 @@ RefsWidget::~RefsWidget()
 
 void RefsWidget::refreshRefs()
 {
+    if (!refreshDeferrer->attemptRefresh(nullptr)) {
+        return;
+    }
     refsModel->beginResetModel();
     refs.clear();
     RVA offset = Core()->getOffset();

@@ -151,6 +151,7 @@ InterfacesWidget::InterfacesWidget(MainWindow *main)
     ui->treeView->sortByColumn(InterfacesModel::AddressColumn, Qt::AscendingOrder);
     showCount(true);
 
+    refreshDeferrer = createRefreshDeferrer([this]() { refreshInterfaces(); });
     connect(Core(), &IaitoCore::codeRebased, this, &InterfacesWidget::refreshInterfaces);
     connect(Core(), &IaitoCore::refreshAll, this, &InterfacesWidget::refreshInterfaces);
 
@@ -165,6 +166,9 @@ InterfacesWidget::~InterfacesWidget()
 
 void InterfacesWidget::refreshInterfaces()
 {
+    if (!refreshDeferrer->attemptRefresh(nullptr)) {
+        return;
+    }
     QList<InterfaceEntry> newEntries;
     for (const QString &language : Core()->classdumpLanguages()) {
         newEntries.append(

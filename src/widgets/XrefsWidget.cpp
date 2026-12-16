@@ -146,6 +146,7 @@ XrefsWidget::XrefsWidget(MainWindow *main)
     setModels(xrefsProxyModel, -1, XrefsListModel::TypeColumn);
     ui->treeView->sortByColumn(XrefsListModel::AddressColumn, Qt::AscendingOrder);
 
+    refreshDeferrer = createRefreshDeferrer([this]() { refreshXrefs(); });
     connect(Core(), &IaitoCore::seekChanged, this, &XrefsWidget::refreshXrefs);
     connect(Core(), &IaitoCore::codeRebased, this, &XrefsWidget::refreshXrefs);
     connect(Core(), &IaitoCore::refreshAll, this, &XrefsWidget::refreshXrefs);
@@ -162,6 +163,9 @@ XrefsWidget::~XrefsWidget()
 
 void XrefsWidget::refreshXrefs()
 {
+    if (!refreshDeferrer->attemptRefresh(nullptr)) {
+        return;
+    }
     xrefsModel->beginResetModel();
     xrefs = Core()->getXRefs(Core()->getOffset(), true, true);
     xrefsModel->endResetModel();

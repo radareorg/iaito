@@ -63,6 +63,7 @@ private slots:
     void refreshInterfaces();
 
 private:
+    RefreshDeferrer *refreshDeferrer;
     InterfacesModel *interfacesModel;
     InterfacesProxyModel *interfacesProxyModel;
     QList<InterfaceEntry> entries;

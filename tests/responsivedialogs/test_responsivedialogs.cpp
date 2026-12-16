@@ -21,8 +21,8 @@
 #include "dialogs/NewFileDialog.h"
 #include "dialogs/R2PluginsDialog.h"
 #include "dialogs/SaveProjectDialog.h"
-#include "dialogs/ScriptManagerWidget.h"
 #include "dialogs/ScriptManagerDialog.h"
+#include "dialogs/ScriptManagerWidget.h"
 #include "dialogs/SetToDataDialog.h"
 #include "dialogs/TypesInteractionDialog.h"
 #include "dialogs/VersionInfoDialog.h"
@@ -31,13 +31,17 @@
 #include "dialogs/XrefsDialog.h"
 #include "dialogs/settings/InterfaceThemeEditDialog.h"
 #include "dialogs/settings/SettingsDialog.h"
+#include "widgets/CustomCommandWidget.h"
+#include "widgets/InterfacesWidget.h"
+#include "widgets/RefsWidget.h"
+#include "widgets/XrefsWidget.h"
 
 #include <IaitoConfig.h>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
-#include "widgets/CustomCommandWidget.h"
 #include <QDialogButtonBox>
+#include <QFile>
 #include <QFileDialog>
 #include <QInputDialog>
 #include <QLabel>
@@ -48,15 +52,17 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSettings>
+#include <QSignalSpy>
 #include <QSlider>
 #include <QStackedWidget>
+#include <QStatusBar>
 #include <QStyleOption>
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
-#include <QTreeWidget>
 #include <QToolButton>
+#include <QTreeWidget>
 #include <QVBoxLayout>
 
 class ResponsiveDialogTests : public QObject
@@ -266,6 +272,34 @@ private slots:
         QCOMPARE(tree->currentItem(), item);
         QVERIFY(!item->icon(0).isNull());
         QCOMPARE(combo->itemIcon(combo->currentIndex()).cacheKey(), item->icon(0).cacheKey());
+    }
+
+    void hiddenDocksCoalesceRefreshes()
+    {
+        RefsWidget refs(nullptr);
+        XrefsWidget xrefs(nullptr);
+        InterfacesWidget interfaces(nullptr);
+        const auto model = [](QWidget &dock) {
+            return dock.findChild<QTreeView *>("treeView")->model();
+        };
+        QSignalSpy outgoing(model(refs), &QAbstractItemModel::modelReset);
+        QSignalSpy incoming(model(xrefs), &QAbstractItemModel::modelReset);
+        QSignalSpy classes(model(interfaces), &QAbstractItemModel::modelReset);
+        for (int i = 0; i < 100; ++i) {
+            emit Core()->seekChanged(i);
+        }
+        emit Core()->refreshAll();
+        QCOMPARE(outgoing.count() + incoming.count() + classes.count(), 0);
+        refs.show();
+        xrefs.show();
+        interfaces.show();
+        QTRY_COMPARE(outgoing.count(), 1);
+        QTRY_COMPARE(incoming.count(), 1);
+        QTRY_COMPARE(classes.count(), 1);
+        auto *status = interfaces.findChild<QStatusBar *>();
+        QVERIFY(status);
+        const int rows = model(interfaces)->rowCount();
+        QVERIFY(status->currentMessage().startsWith(QString::number(rows)));
     }
 
     void readableSettingsCombos()

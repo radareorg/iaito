@@ -69,6 +69,7 @@ private slots:
     void refreshXrefs();
 
 private:
+    RefreshDeferrer *refreshDeferrer;
     QList<XrefDescription> xrefs;
     XrefsListModel *xrefsModel;
     XrefsProxyModel *xrefsProxyModel;
