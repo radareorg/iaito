@@ -8,7 +8,6 @@
 #include "widgets/ListDockWidget.h"
 
 class MainWindow;
-class FunctionsTask;
 class FunctionsWidget;
 class QCheckBox;
 
@@ -128,7 +127,6 @@ private slots:
     void refreshTree();
 
 private:
-    QSharedPointer<FunctionsTask> task;
     QList<FunctionDescription> functions;
     QSet<RVA> importAddresses;
     RVA mainAddress = RVA_INVALID;

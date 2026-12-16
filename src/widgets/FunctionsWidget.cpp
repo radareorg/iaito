@@ -2,7 +2,6 @@
 #include "common/ShortcutManager.h"
 #include "ui_ListDockWidget.h"
 
-#include "common/FunctionsTask.h"
 #include "common/Helpers.h"
 #include "common/Json.h"
 #include "common/TempConfig.h"
@@ -666,7 +665,6 @@ FunctionsWidget::~FunctionsWidget() {}
 
 void FunctionsWidget::refreshTree()
 {
-#if MONOTHREAD
     functionModel->beginResetModel();
     this->functions = Core()->getAllFunctions();
     importAddresses.clear();
@@ -684,39 +682,6 @@ void FunctionsWidget::refreshTree()
     if (ui->treeView->columnWidth(0) < 300) {
         ui->treeView->setColumnWidth(0, 300);
     }
-#else
-    if (task) {
-        task->wait();
-    }
-
-    task = QSharedPointer<FunctionsTask>(new FunctionsTask());
-    connect(
-        task.data(),
-        &FunctionsTask::fetchFinished,
-        this,
-        [this](const QList<FunctionDescription> &functions) {
-            functionModel->beginResetModel();
-
-            this->functions = functions;
-
-            importAddresses.clear();
-            for (const ImportDescription &import : Core()->getAllImports()) {
-                importAddresses.insert(import.plt);
-            }
-
-            mainAddress = JsonValueGetRVA(Core()->cmdj("iMj").object()["vaddr"]);
-
-            functionModel->updateCurrentIndex();
-            functionModel->endResetModel();
-
-            // Fit the name, size, import marker and address columns.
-            qhelpers::adjustColumns(ui->treeView, FunctionModel::OffsetColumn + 1, 0);
-            if (ui->treeView->columnWidth(0) < 300) {
-                ui->treeView->setColumnWidth(0, 300);
-            }
-        });
-    Core()->getAsyncTaskManager()->start(task);
-#endif
 }
 
 void FunctionsWidget::changeSizePolicy(QSizePolicy::Policy hor, QSizePolicy::Policy ver)

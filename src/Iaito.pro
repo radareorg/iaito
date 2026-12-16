@@ -547,8 +547,6 @@ HEADERS  += \
     widgets/BacktraceWidget.h \
     dialogs/FortuneDialog.h \
     dialogs/MapFileDialog.h \
-    common/StringsTask.h \
-    common/FunctionsTask.h \
     common/CommandTask.h \
     common/ProgressIndicator.h \
     plugins/IaitoPlugin.h \

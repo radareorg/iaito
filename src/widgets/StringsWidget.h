@@ -6,7 +6,6 @@
 #include "AddressableItemModel.h"
 #include "IaitoDockWidget.h"
 #include "IaitoTreeWidget.h"
-#include "common/StringsTask.h"
 #include "core/Iaito.h"
 
 #include <QAbstractListModel>
@@ -81,7 +80,6 @@ public:
 
 private slots:
     void refreshStrings();
-    void stringSearchFinished(const QList<StringDescription> &strings);
     void refreshSectionCombo();
 
     void on_actionCopy();
@@ -89,7 +87,6 @@ private slots:
 private:
     std::unique_ptr<Ui::StringsWidget> ui;
 
-    QSharedPointer<StringsTask> task;
 
     StringsModel *model;
     StringsProxyModel *proxyModel;

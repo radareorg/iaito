@@ -696,14 +696,7 @@ QString IaitoCore::cmdTask(const QString &str)
 
 QJsonDocument IaitoCore::cmdjTask(const QString &str)
 {
-#if MONOTHREAD
     return cmdj(str);
-#else
-    R2Task task(str);
-    task.startTask();
-    task.joinTask();
-    return parseJson(task.getResultRaw(), str);
-#endif
 }
 
 QJsonDocument IaitoCore::parseJson(const char *res, const char *cmd)

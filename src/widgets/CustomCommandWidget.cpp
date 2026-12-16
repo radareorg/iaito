@@ -1,5 +1,4 @@
 #include "widgets/CustomCommandWidget.h"
-#include "common/CommandTask.h"
 #include "common/Helpers.h"
 #include "core/MainWindow.h"
 #include "ui_CustomCommandWidget.h"
@@ -34,12 +33,6 @@ CustomCommandWidget::CustomCommandWidget(MainWindow *main)
         this,
         &CustomCommandWidget::onIntervalChanged);
     autoRunTimer->stop();
-
-    refreshDeferrer = createRefreshDeferrer([this]() {
-        if (!ui->commandLineEdit->text().isEmpty()) {
-            runCommand();
-        }
-    });
 }
 
 CustomCommandWidget::~CustomCommandWidget() = default;
@@ -52,33 +45,16 @@ void CustomCommandWidget::executeCommand(const QString &command)
 
 void CustomCommandWidget::runCommand()
 {
-    if (!commandTask.isNull()) {
-        return;
-    }
     const QString cmd = ui->commandLineEdit->text().trimmed();
     if (cmd.isEmpty()) {
         return;
     }
-    // Clear previous output when running a new command
     ui->outputTextEdit->clear();
-    // ui->runButton->setEnabled(false);
-    // ui->commandLineEdit->setEnabled(false);
+    ui->outputTextEdit->appendHtml(Core()->cmdHtml(cmd.toUtf8().constData()));
+    const bool scrollToTop = ui->scrollTopCheckBox->isChecked();
+    ui->outputTextEdit->moveCursor(scrollToTop ? QTextCursor::Start : QTextCursor::End);
+    ui->outputTextEdit->ensureCursorVisible();
 
-    // ui->outputTextEdit->appendPlainText(QString("> %1").arg(cmd));
-    ui->outputTextEdit->moveCursor(QTextCursor::End);
-    // ui->outputTextEdit->ensureCursorVisible();
-    QString result = Core()->cmdHtml(cmd.toStdString().c_str());
-    ui->outputTextEdit->appendHtml(result);
-    if (ui->scrollTopCheckBox->isChecked()) {
-        ui->outputTextEdit->moveCursor(QTextCursor::Start);
-        ui->outputTextEdit->ensureCursorVisible();
-    } else {
-        ui->outputTextEdit->moveCursor(QTextCursor::End);
-        ui->outputTextEdit->ensureCursorVisible();
-    }
-    // ui->runButton->setEnabled(true);
-    // ui->commandLineEdit->setEnabled(true);
-    // schedule auto-run based on interval
     const int interval = intervalMs();
     if (interval > 0) {
         autoRunTimer->start(interval);
@@ -87,33 +63,12 @@ void CustomCommandWidget::runCommand()
         autoRunTimer->stop();
         ui->commandLineEdit->setFocus();
     }
-#if 0
-    commandTask = QSharedPointer<CommandTask>(new CommandTask(cmd, CommandTask::MODE_256, true));
-    connect(commandTask.data(), &CommandTask::finished, this, &CustomCommandWidget::onCommandFinished);
-    Core()->getAsyncTaskManager()->start(commandTask);
-#endif
-}
-
-void CustomCommandWidget::onCommandFinished(const QString &result)
-{
-    ui->outputTextEdit->appendHtml(result);
-    if (ui->scrollTopCheckBox->isChecked()) {
-        ui->outputTextEdit->moveCursor(QTextCursor::Start);
-        ui->outputTextEdit->ensureCursorVisible();
-    } else {
-        ui->outputTextEdit->moveCursor(QTextCursor::End);
-        ui->outputTextEdit->ensureCursorVisible();
-    }
-
-    ui->runButton->setEnabled(true);
-    ui->commandLineEdit->setEnabled(true);
-    // Clear the current task so the user can run another command
-    commandTask.reset();
 }
 
 void CustomCommandWidget::setWrap(bool wrap)
 {
-    ui->outputTextEdit->setLineWrapMode(wrap ? QPlainTextEdit::WidgetWidth : QPlainTextEdit::NoWrap);
+    ui->outputTextEdit->setLineWrapMode(
+        wrap ? QPlainTextEdit::WidgetWidth : QPlainTextEdit::NoWrap);
 }
 
 int CustomCommandWidget::intervalMs() const

@@ -2,7 +2,6 @@
 #define CONSOLEWIDGET_H
 
 #include "IaitoDockWidget.h"
-#include "common/CommandTask.h"
 #include "common/DirectionalComboBox.h"
 #include "core/MainWindow.h"
 
@@ -93,7 +92,6 @@ private:
      */
     void redirectOutput();
 
-    QSharedPointer<CommandTask> commandTask;
     CommandProcess *consoleProcess = nullptr;
 
     std::unique_ptr<Ui::ConsoleWidget> ui;

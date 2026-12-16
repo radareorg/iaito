@@ -1,8 +1,6 @@
 #ifndef IAITO_H
 #define IAITO_H
 
-#define MONOTHREAD 1
-
 #include "common/BasicInstructionHighlighter.h"
 #include "common/ExceptionInfo.h"
 #include "core/IaitoCommon.h"

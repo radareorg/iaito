@@ -185,9 +185,6 @@ ConsoleWidget::ConsoleWidget(MainWindow *main)
         " border: 1px solid palette(mid); border-radius: 4px; padding: 1px 8px; }"));
     ui->gridLayout->addWidget(languageButton, 0, 0);
     connect(languageButton, &QToolButton::clicked, this, [this]() {
-        if (!commandTask.isNull()) {
-            return;
-        }
         Language next = Language::R2;
         if (language == Language::R2) {
             next = Language::JavaScript;
@@ -327,7 +324,7 @@ void ConsoleWidget::setLanguage(Language language)
 
 void ConsoleWidget::executeCommand(const QString &input)
 {
-    if (!commandTask.isNull() || consoleProcess) {
+    if (consoleProcess) {
         return;
     }
     if (input == "clear" || input == "cls") {
@@ -366,7 +363,6 @@ void ConsoleWidget::executeCommand(const QString &input)
     RVA oldOffset = Core()->getOffset();
     bool refreshAll = language != Language::R2 || consoleCommandRefreshesAll(command);
     bool isPiped = language == Language::R2 && command.contains(">");
-#if MONOTHREAD
     QString result;
     if (isPiped) {
         result = Core()->cmd(command.toStdString().c_str());
@@ -382,34 +378,8 @@ void ConsoleWidget::executeCommand(const QString &input)
     ui->outputTextEdit->appendHtml(result);
     scrollOutputToEnd();
     historyAdd(input);
-    commandTask.clear();
     ui->r2InputLineEdit->setEnabled(true);
     ui->r2InputLineEdit->setFocus();
-#else
-    commandTask = QSharedPointer<CommandTask>(
-        new CommandTask(command, CommandTask::ColorMode::MODE_256, true));
-    connect(
-        commandTask.data(),
-        &CommandTask::finished,
-        this,
-        [this, input, oldOffset, refreshAll](const QString &result) {
-            ui->outputTextEdit->appendHtml(result);
-            scrollOutputToEnd();
-            historyAdd(input);
-            commandTask.clear();
-            ui->r2InputLineEdit->setEnabled(true);
-            ui->r2InputLineEdit->setFocus();
-
-            if (oldOffset != Core()->getOffset()) {
-                Core()->updateSeek();
-            }
-            if (refreshAll) {
-                Core()->triggerRefreshAll();
-            }
-        });
-
-    Core()->getAsyncTaskManager()->start(commandTask);
-#endif
 }
 
 void ConsoleWidget::runPackageManager(const QString &arguments)

@@ -237,21 +237,11 @@ StringsWidget::~StringsWidget()
 
 void StringsWidget::refreshStrings()
 {
-#if MONOTHREAD
     auto strings = Core()->getAllStrings();
     model->beginResetModel();
     this->strings = strings;
     model->endResetModel();
     tree->showItemsNumber(proxyModel->rowCount());
-#else
-    if (task) {
-        task->wait();
-    }
-    task = QSharedPointer<StringsTask>(new StringsTask());
-    connect(
-        task.data(), &StringsTask::stringSearchFinished, this, &StringsWidget::stringSearchFinished);
-    Core()->getAsyncTaskManager()->start(task);
-#endif
 
     refreshSectionCombo();
 }
@@ -268,17 +258,6 @@ void StringsWidget::refreshSectionCombo()
     }
 
     proxyModel->selectedSection.clear();
-}
-
-void StringsWidget::stringSearchFinished(const QList<StringDescription> &strings)
-{
-    model->beginResetModel();
-    this->strings = strings;
-    model->endResetModel();
-
-    tree->showItemsNumber(proxyModel->rowCount());
-
-    task.clear();
 }
 
 void StringsWidget::on_actionCopy()
