@@ -78,7 +78,7 @@ extra/r2ghidra_sleigh: r2ghidra_sleigh.zip
 
 ../../build/iaito.app:
 	echo "Building iaito..."
-	$(MAKE) -C ../.. QMAKE_FLAGS=IAITO_BUNDLE_R2_APPBUNDLE=true
+	$(MAKE) -C ../.. QMAKE_FLAGS="IAITO_BUNDLE_R2_APPBUNDLE=true $(QMAKE_FLAGS)"
 
 clean:
 	rm -rf radare2-unpkg disk iaito.dmg
