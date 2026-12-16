@@ -20,6 +20,13 @@ Each suite also provides a `check` target that builds and runs its tests:
 make -C tests/namelist -j8 check
 ```
 
+Build iaito once and run selected application-linked suites with a shared job limit.
+Omit `SUITES` to run all suites that include `common.mk`.
+
+```sh
+make -C tests -j8 check SUITES="binlisting graphlines"
+```
+
 The following suites cover additional core and widget behavior:
 
 | Directory | Coverage |

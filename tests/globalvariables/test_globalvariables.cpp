@@ -173,7 +173,10 @@ private slots:
 
     void ambiguousDeletionPreservesMetadata()
     {
-        Core()->cmd("avg char first @ 0x40;avg int second @ 0x40");
+        // Current r2 rejects a duplicate address through avg. Recreate a legacy
+        // project with two globals sharing the same metadata via the flag space.
+        Core()->cmd("avg char first @ 0x40;fs+ globals;f second 4 @ 0x40;fs-");
+        QCOMPARE(Core()->getAllGlobalVariables().size(), 2);
         const auto metadata = Core()->cmdj("Cj");
         QVERIFY(!Core()->deleteGlobalVariable(0x40, "first"));
         QVERIFY(!Core()->deleteGlobalVariable(0x40, "second"));

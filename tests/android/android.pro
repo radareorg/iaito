@@ -1,6 +1,7 @@
 TEMPLATE = app
 TARGET = test_android
-CONFIG += console testcase c++20
+CONFIG += console testcase c++20 link_pkgconfig
+PKGCONFIG += r_core
 CONFIG -= app_bundle
 QT = core testlib
 INCLUDEPATH += ../../src

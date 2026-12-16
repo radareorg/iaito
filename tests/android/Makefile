@@ -5,6 +5,6 @@ QMAKE ?= qmake6
 check:
 	mkdir -p build
 	cd build && $(QMAKE) ../android.pro
-	$(MAKE) -C build -j8 > /dev/null
+	$(MAKE) -C build > /dev/null
 	./build/test_android
 	python3 test_package.py

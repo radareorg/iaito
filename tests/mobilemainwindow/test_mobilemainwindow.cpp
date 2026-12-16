@@ -374,11 +374,16 @@ private slots:
             window.resize(size);
             QTRY_COMPARE(window.size(), size);
             QCoreApplication::processEvents();
-            for (auto *tabs : window.findChildren<QTabBar *>()) {
-                if (tabs->isVisible() && tabs->parentWidget() == &window) {
-                    QTRY_VERIFY(tabs->height() >= 40);
+            // Processing events during a retry can replace all of the dock tab bars.
+            QTRY_VERIFY([&window]() {
+                for (auto *tabs : window.findChildren<QTabBar *>()) {
+                    if (tabs->isVisible() && tabs->parentWidget() == &window
+                        && tabs->height() < 40) {
+                        return false;
+                    }
                 }
-            }
+                return true;
+            }());
             if (qEnvironmentVariableIsSet("IAITO_MOBILE_SCREENSHOTS")) {
                 window.grab().save(
                     qEnvironmentVariable("IAITO_MOBILE_SCREENSHOTS")
