@@ -94,7 +94,7 @@ void DecompilerHighlighter::setupTheme()
         {R_SYNTAX_HIGHLIGHT_TYPE_GLOBAL_VARIABLE, "flag"},
     };
     for (const auto &pair : mapping) {
-        assert(pair.type < format.size());
+        Q_ASSERT(pair.type < format.size());
         format[pair.type].setForeground(Config()->getColor(pair.name));
     }
 }
