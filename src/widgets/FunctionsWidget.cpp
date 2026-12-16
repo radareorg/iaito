@@ -489,8 +489,9 @@ bool FunctionSortFilterProxyModel::lessThan(const QModelIndex &left, const QMode
         case FunctionModel::ImportColumn: {
             bool left_is_import = left.data(FunctionModel::IsImportRole).toBool();
             bool right_is_import = right.data(FunctionModel::IsImportRole).toBool();
-            if (!left_is_import && right_is_import)
-                return true;
+            if (left_is_import != right_is_import) {
+                return !left_is_import;
+            }
             break;
         }
         case FunctionModel::NameColumn:

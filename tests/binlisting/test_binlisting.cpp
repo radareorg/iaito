@@ -1,6 +1,7 @@
 #include "common/NameListModel.h"
 #include "core/Iaito.h"
 #include "widgets/ClassesWidget.h"
+#include "widgets/FunctionsWidget.h"
 #include "widgets/NameListView.h"
 #include "widgets/QuickFilterView.h"
 #include "widgets/SymbolsWidget.h"
@@ -30,6 +31,21 @@ private slots:
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settings.path());
         Core()->initialize(false);
+    }
+
+    void importOrder()
+    {
+        QList<FunctionDescription> rows{FunctionDescription{}, FunctionDescription{}};
+        rows[0].offset = 10;
+        rows[1].offset = 20;
+        QSet<RVA> imports{10};
+        RVA main = RVA_INVALID;
+        FunctionModel source(&rows, &imports, &main, false, {}, {});
+        FunctionSortFilterProxyModel proxy(&source);
+        proxy.sort(FunctionModel::ImportColumn);
+        QCOMPARE(proxy.address(proxy.index(0, 0)), RVA(20));
+        proxy.sort(FunctionModel::ImportColumn, Qt::DescendingOrder);
+        QCOMPARE(proxy.address(proxy.index(0, 0)), RVA(10));
     }
 
     void symbolNames()
