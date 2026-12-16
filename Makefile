@@ -50,10 +50,8 @@ plugin core_plugin: iaito
 	cp -f build/CorePlugin.$(R2_LIBEXT) $(R2_USER_PLUGINS)/IaitoPlugin.$(R2_LIBEXT)
 
 asan:
-	export CXXFLAGS=-fsanitize=address ; \
-	export CFLAGS=-fsanitize=address ; \
-	export LDFLAGS=-fsanitize=address ; \
-		$(MAKE) build && $(MAKE) -C build -j4
+	$(MAKE) iaito CXXFLAGS="$(CXXFLAGS) -fsanitize=address" \
+		CFLAGS="$(CFLAGS) -fsanitize=address" LDFLAGS="$(LDFLAGS) -fsanitize=address"
 
 clean:
 	rm -f src/ui_*.h
@@ -79,11 +77,22 @@ ifeq ($(shell test -x ~/Qt/5.*/clang_64/bin/qmake || echo err),)
 QMAKE=~/Qt/5.*/clang_64/bin/qmake
 endif
 
-iaito: build
-	$(MAKE) -C build
+QMAKE ?= qmake
+export QMAKE QMAKE_FLAGS CXXFLAGS CFLAGS LDFLAGS
 
-build:
-	mkdir -p build
+.PHONY: iaito build asan FORCE
+iaito: build
+	$(MAKE) -C build -f Makefile -f ../scripts/build-deps.mk all
+
+build: build/Makefile
+
+# Compare the effective options, including command-line and environment overrides.
+build/.iaito-config: FORCE
+	@mkdir -p build
+	@printf '%s\n' "$$QMAKE" "$$QMAKE_FLAGS" "$$CXXFLAGS" "$$CFLAGS" "$$LDFLAGS" > $@.tmp
+	@if cmp -s $@.tmp $@; then rm -f $@.tmp; else mv -f $@.tmp $@; fi
+
+build/Makefile: build/.iaito-config $(wildcard config.mk) src/Iaito.pro
 	cd build && $(QMAKE) ../src/Iaito.pro $(QMAKE_FLAGS)
 
 install-man:
