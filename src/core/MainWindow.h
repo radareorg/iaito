@@ -7,8 +7,6 @@
 #include "common/IaitoLayout.h"
 #include "common/InitialOptions.h"
 #include "core/Iaito.h" // only needed for ut64
-#include "dialogs/NewFileDialog.h"
-#include "dialogs/WelcomeDialog.h"
 
 #include <memory>
 
@@ -20,6 +18,7 @@
 #include <QToolButton>
 
 class IaitoCore;
+class NewFileDialog;
 class Omnibar;
 class ProgressIndicator;
 class PreviewWidget;
