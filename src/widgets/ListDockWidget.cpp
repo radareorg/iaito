@@ -62,6 +62,12 @@ ListDockWidget::~ListDockWidget()
 
 void ListDockWidget::showCount(bool show)
 {
+    if (show) {
+        tree->addStatusBar(ui->verticalLayout);
+        if (objectFilterProxyModel) {
+            tree->showItemsNumber(objectFilterProxyModel->rowCount());
+        }
+    }
     tree->showStatusBar(show);
 }
 
@@ -103,9 +109,10 @@ void ListDockWidget::setModels(
         ui->treeView,
         static_cast<void (QWidget::*)()>(&QWidget::setFocus));
 
-    const auto updateCount = [this] {
-        tree->showItemsNumber(this->objectFilterProxyModel->rowCount());
+    const auto updateCount = [this, objectFilterProxyModel] {
+        tree->showItemsNumber(objectFilterProxyModel->rowCount());
     };
-    connect(ui->quickFilterView, &QuickFilterView::filterTextChanged, this, updateCount);
-    connect(ui->quickFilterView, &QuickFilterView::filterTypeChanged, this, updateCount);
+    connect(objectFilterProxyModel, &QAbstractItemModel::modelReset, this, updateCount);
+    connect(objectFilterProxyModel, &QAbstractItemModel::rowsInserted, this, updateCount);
+    connect(objectFilterProxyModel, &QAbstractItemModel::rowsRemoved, this, updateCount);
 }
