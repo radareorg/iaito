@@ -1,5 +1,6 @@
 
 #include "R2Task.h"
+#include "core/Iaito.h"
 
 R2Task::R2Task(const QString &cmd, bool transient)
 {

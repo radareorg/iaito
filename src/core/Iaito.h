@@ -18,6 +18,7 @@
 #include <QMessageBox>
 #include <QMutex>
 #include <QObject>
+#include <QSharedPointer>
 #include <QStringList>
 #include <QTimer>
 
@@ -31,8 +32,6 @@ class R2TaskDialog;
 
 #include "common/BasicBlockHighlighter.h"
 #include "common/Helpers.h"
-#include "common/R2Task.h"
-#include "dialogs/R2TaskDialog.h"
 
 #define ADDRESS_OF(x) (x)->addr
 

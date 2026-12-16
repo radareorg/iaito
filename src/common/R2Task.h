@@ -2,14 +2,19 @@
 #ifndef R2TASK_H
 #define R2TASK_H
 
-#include "core/Iaito.h"
+#include <QByteArray>
+#include <QJsonDocument>
+#include <QObject>
+#include <QSharedPointer>
+
+struct r_core_task_t;
 
 class R2Task : public QObject
 {
     Q_OBJECT
 
 private:
-    RCoreTask *task;
+    r_core_task_t *task;
     bool started = false;
     bool threadWaited = false;
 

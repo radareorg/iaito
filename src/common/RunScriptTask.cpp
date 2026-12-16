@@ -1,5 +1,6 @@
 #include "common/RunScriptTask.h"
 #include "common/R2Task.h"
+#include <r_version.h>
 
 RunScriptTask::RunScriptTask()
     : AsyncTask()

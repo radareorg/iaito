@@ -21,6 +21,7 @@
 #include "common/Configuration.h"
 #include "common/Json.h"
 #include "common/R2Shims.h"
+#include "dialogs/R2TaskDialog.h"
 #include "common/R2Task.h"
 #include "common/TempConfig.h"
 #include "common/TypeLayout.h"

@@ -7,7 +7,7 @@
 #include <QElapsedTimer>
 #include <QTimer>
 
-#include "common/R2Task.h"
+#include <QSharedPointer>
 #include "core/IaitoCommon.h"
 
 class R2Task;
