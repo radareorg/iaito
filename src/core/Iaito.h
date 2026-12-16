@@ -564,6 +564,13 @@ public:
     void loadPDB(const QString &file);
 
     QByteArray ioRead(RVA addr, int len);
+    struct CommandAnnotation
+    {
+        RVA address;
+        RVA size;
+        QString command;
+    };
+    QList<CommandAnnotation> getCommandAnnotations();
     QString getCommandAnnotation(RVA address, RVA *size = nullptr);
     void setCommandAnnotation(RVA address, RVA size, const QString &command);
 
@@ -576,7 +583,7 @@ public:
     /* Projects */
     QStringList getProjectNames();
     void openProject(const QString &name);
-    void saveProject(const QString &name);
+    bool saveProject(const QString &name);
     void deleteProject(const QString &name);
     bool isProjectDirty();
     void markProjectClean();
@@ -878,6 +885,7 @@ private:
     RVA addressRangeSelectionStart = RVA_INVALID;
     RVA addressRangeSelectionEnd = RVA_INVALID;
     BasicBlockHighlighter *bbHighlighter;
+    bool projectSaveFailed = false;
     bool iocache = false;
     BasicInstructionHighlighter biHighlighter;
 

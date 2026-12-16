@@ -1342,6 +1342,26 @@ RVA IaitoCore::getOffset()
     return ADDRESS_OF(core_);
 }
 
+QList<IaitoCore::CommandAnnotation> IaitoCore::getCommandAnnotations()
+{
+    CORE_LOCK();
+    QList<CommandAnnotation> result;
+    const auto *space = r_spaces_current(&core->anal->meta_spaces);
+    RIntervalTreeIter it;
+    void *data;
+    // Keep full-width addresses and original text regardless of the console output format.
+    r_interval_tree_foreach(&core->anal->meta, it, data)
+    {
+        const auto *item = static_cast<RAnalMetaItem *>(data);
+        if (item->type == R_META_TYPE_RUN && item->str && (!space || item->space == space)) {
+            const auto *node = r_interval_tree_iter_get(&it);
+            result.append(CommandAnnotation{
+                node->start, node->end - node->start + 1, QString::fromUtf8(item->str)});
+        }
+    }
+    return result;
+}
+
 QString IaitoCore::getCommandAnnotation(RVA address, RVA *size)
 {
     CORE_LOCK();
@@ -5360,12 +5380,12 @@ void IaitoCore::openProject(const QString &name)
     // TODO: do something with the notes
 }
 
-void IaitoCore::saveProject(const QString &name)
+bool IaitoCore::saveProject(const QString &name)
 {
     if (!isProjectNameValid(name)) {
         QMessageBox::critical(nullptr, tr("Error"), tr("Invalid project name."));
         emit projectSaved(false, name);
-        return;
+        return false;
     }
 
     Core()->setConfig("scr.interactive", false);
@@ -5393,20 +5413,11 @@ void IaitoCore::saveProject(const QString &name)
             }
         }
         QJsonArray commands;
-        static const QRegularExpression commandPin(
-            QStringLiteral("^Cr\\s+\\d+\\s+(0x[0-9a-fA-F]+)\\s+#"));
-        for (const QString &line : cmdRaw("Cr*").split(QLatin1Char('\n'))) {
-            const auto match = commandPin.match(line);
-            if (match.hasMatch()) {
-                const RVA address = match.captured(1).toULongLong(nullptr, 16);
-                RVA size = 0;
-                const QString command = getCommandAnnotation(address, &size);
-                commands.append(
-                    QJsonObject{
-                        {"address", QString::number(address, 16)},
-                        {"size", QString::number(size, 16)},
-                        {"command", command}});
-            }
+        for (const auto &pin : getCommandAnnotations()) {
+            commands.append(QJsonObject{
+                {"address", QString::number(pin.address, 16)},
+                {"size", QString::number(pin.size, 16)},
+                {"command", pin.command}});
         }
         QSaveFile file(memoryPinsProjectPath(getConfig("dir.projects"), name.trimmed()));
         const QByteArray data
@@ -5416,16 +5427,16 @@ void IaitoCore::saveProject(const QString &name)
                   .toJson();
         ok = file.open(QIODevice::WriteOnly) && file.write(data) == data.size() && file.commit();
     }
+    // The core can mark its part clean before the pins file is committed.
+    projectSaveFailed = !ok;
     if (!ok) {
         QMessageBox::critical(
             nullptr,
             tr("Error"),
             tr("Cannot save the project or its memory pins. See console for details."));
     }
-#if 0
-    cmdRaw(QStringLiteral("Pnj %1").arg(QString(notes.toUtf8().toBase64())));
-#endif
     emit projectSaved(ok, name);
+    return ok;
 }
 
 void IaitoCore::deleteProject(const QString &name)
@@ -5436,12 +5447,14 @@ void IaitoCore::deleteProject(const QString &name)
 bool IaitoCore::isProjectDirty()
 {
     CORE_LOCK();
-    return R_DIRTY_CHECK(core->config) || R_DIRTY_CHECK(core->anal) || R_DIRTY_CHECK(core->flags);
+    return projectSaveFailed || R_DIRTY_CHECK(core->config) || R_DIRTY_CHECK(core->anal)
+           || R_DIRTY_CHECK(core->flags);
 }
 
 void IaitoCore::markProjectClean()
 {
     CORE_LOCK();
+    projectSaveFailed = false;
     r_core_project_undirty(core);
 }
 

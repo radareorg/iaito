@@ -9,6 +9,7 @@
 #include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QMenu>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -396,6 +397,25 @@ private slots:
         QCOMPARE(layout.links().firstKey(), quint64(0x20000000000001));
     }
 
+    void failedPinsWriteCanBeRetried()
+    {
+        TempConfig config;
+        config.set("dir.projects", temporary.path()).set("prj.vc", false);
+        Core()->cmd("o malloc://128");
+        const QString path = temporary.filePath("retry/iaito-memory-pins.json");
+        QVERIFY(QDir().mkpath(path));
+        QTimer::singleShot(0, [] {
+            if (auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                dialog->accept();
+            }
+        });
+        QVERIFY(!Core()->saveProject("retry"));
+        QVERIFY(Core()->isProjectDirty());
+        QVERIFY(QDir().rmdir(path));
+        QVERIFY(Core()->saveProject("retry"));
+        QVERIFY(QFileInfo(path).isFile());
+    }
+
     void wideAddressesAndProjectPersistence()
     {
         const RVA address = 0x20000000000001;
@@ -417,7 +437,7 @@ private slots:
         TempConfig projectConfig;
         projectConfig.set("dir.projects", temporary.path()).set("prj.vc", false);
         QSignalSpy saved(Core(), &IaitoCore::projectSaved);
-        Core()->saveProject("pins");
+        QVERIFY(Core()->saveProject("pins"));
         QCOMPARE(saved.count(), 1);
         QVERIFY(saved.first().at(0).toBool());
         QVERIFY(QFileInfo::exists(temporary.filePath("pins/prj.bin")));
@@ -436,7 +456,7 @@ private slots:
         clearPins();
         // r2's metadata-only binary project load leaves no current core file.
         Core()->cmd("o malloc://128 0x20000000000001");
-        Core()->saveProject("pins");
+        QVERIFY(Core()->saveProject("pins"));
         QVERIFY(saved.last().at(0).toBool());
         Core()->openProject("pins");
         layout.load(Core()->cmdRaw("tk"), 8);

@@ -702,18 +702,8 @@ void HexdumpWidget::reloadStructures()
     for (auto it = links.cbegin(); it != links.cend(); ++it) {
         addPin(it.key(), it.value(), false);
     }
-    // Read addresses as text rather than JSON doubles, including addresses above 2^53.
-    static const QRegularExpression commandPin(
-        QStringLiteral("^Cr\\s+\\d+\\s+(0x[0-9a-fA-F]+)\\s+#"));
-    for (const QString &line : Core()->cmdRaw("Cr*").split(QLatin1Char('\n'))) {
-        const auto match = commandPin.match(line);
-        if (match.hasMatch()) {
-            bool ok = false;
-            const RVA address = match.captured(1).toULongLong(&ok, 16);
-            if (ok) {
-                addPin(address, Core()->getCommandAnnotation(address), true);
-            }
-        }
+    for (const auto &pin : Core()->getCommandAnnotations()) {
+        addPin(pin.address, pin.command, true);
     }
     ui->structurePinsTree->resizeColumnToContents(0);
     if (!structureType.isEmpty()) {

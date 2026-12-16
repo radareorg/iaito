@@ -70,7 +70,7 @@ void SaveProjectDialog::accept()
         .set("prj.zip", ui->zipCheckBox->isChecked())
         .set("prj.new", ui->newCheckBox->isChecked());
 
-    Core()->saveProject(projectName);
-
-    QDialog::accept();
+    if (Core()->saveProject(projectName)) {
+        QDialog::accept();
+    }
 }

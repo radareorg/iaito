@@ -2763,8 +2763,7 @@ bool MainWindow::saveProject(bool quit)
         QMessageBox::warning(this, tr("Error"), tr("You can't save a project while debugging"));
         return false;
     }
-    core->saveProject(projectName);
-    return true;
+    return core->saveProject(projectName);
 }
 
 bool MainWindow::saveProjectAs(bool quit)
