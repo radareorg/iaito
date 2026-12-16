@@ -1,7 +1,6 @@
 #include "dialogs/ScriptManagerDialog.h"
 #include "dialogs/ScriptManagerWidget.h"
 
-#include <QCloseEvent>
 #include <QDialogButtonBox>
 #include <QVBoxLayout>
 
@@ -25,12 +24,9 @@ ScriptManagerDialog::ScriptManagerDialog(QWidget *parent)
 
 ScriptManagerDialog::~ScriptManagerDialog() = default;
 
-void ScriptManagerDialog::closeEvent(QCloseEvent *event)
+void ScriptManagerDialog::done(int result)
 {
-    if (!widget->maybeSave()) {
-        event->ignore();
-        return;
+    if (widget->prepareToClose()) {
+        QDialog::done(result);
     }
-    widget->shutdown();
-    QDialog::closeEvent(event);
 }

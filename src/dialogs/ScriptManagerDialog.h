@@ -13,8 +13,8 @@ public:
     explicit ScriptManagerDialog(QWidget *parent = nullptr);
     ~ScriptManagerDialog() override;
 
-protected:
-    void closeEvent(QCloseEvent *event) override;
+public slots:
+    void done(int result) override;
 
 private:
     ScriptManagerWidget *widget;

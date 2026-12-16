@@ -23,6 +23,7 @@ public:
     explicit ScriptManagerWidget(QWidget *parent = nullptr);
     ~ScriptManagerWidget() override;
 
+    bool prepareToClose();
     bool maybeSave();
     void shutdown();
 

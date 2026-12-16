@@ -23,7 +23,6 @@
 #include <QTemporaryFile>
 #include <QTextCursor>
 #include <QTextDocument>
-#include <QTextStream>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QUrl>
@@ -190,6 +189,15 @@ bool ScriptManagerWidget::maybeSave()
         saveScriptFile(currentFilePath);
     }
     return !editor->document()->isModified();
+}
+
+bool ScriptManagerWidget::prepareToClose()
+{
+    if (!maybeSave()) {
+        return false;
+    }
+    shutdown();
+    return true;
 }
 
 void ScriptManagerWidget::shutdown()
@@ -411,9 +419,8 @@ bool ScriptManagerWidget::saveScriptFile(const QString &path)
         return false;
     }
 
-    QTextStream stream(&file);
-    stream << editor->toPlainText();
-    if (!file.commit()) {
+    const QByteArray text = editor->toPlainText().toUtf8();
+    if (file.write(text) != text.size() || !file.commit()) {
         QMessageBox::warning(
             this, tr("Save script"), tr("Cannot write %1").arg(QDir::toNativeSeparators(path)));
         return false;

@@ -32,6 +32,7 @@ SettingsDialog::SettingsDialog(QWidget *parent)
     ui->setupUi(this);
     setWindowFlags(windowFlags() & (~Qt::WindowContextHelpButtonHint));
     ui->logoSvgWidget->load(Config()->getLogoFile());
+    scripts = new ScriptManagerWidget(this);
     pluginsDialog = new R2PluginsDialog(this, false);
     auto *asmOptions = new AsmOptionsWidget(this);
     auto *shortcutsOptions = new ShortcutsOptionsWidget(this);
@@ -47,7 +48,7 @@ SettingsDialog::SettingsDialog(QWidget *parent)
          // new PluginsOptionsWidget(this),
          pluginsDialog,
          QIcon(":/img/icons/plugins.svg")},
-        {tr("Scripts"), new ScriptManagerWidget(this), QIcon(":/img/icons/initialization.svg")},
+        {tr("Scripts"), scripts, QIcon(":/img/icons/initialization.svg")},
         {tr("Analysis"), new AnalOptionsWidget(this), QIcon(":/img/icons/cog_light.svg")},
         {tr("Shortcuts"), shortcutsOptions, QIcon(":/img/icons/download_black.svg")},
         {tr("Webserver"), new WebserverOptionsWidget(this), QIcon(":/img/icons/cloud.svg")},
@@ -72,7 +73,7 @@ SettingsDialog::SettingsDialog(QWidget *parent)
         });
 
     connect(ui->configCategories, &QTreeWidget::currentItemChanged, this, &SettingsDialog::changePage);
-    connect(ui->saveButtons, &QDialogButtonBox::accepted, this, &QWidget::close);
+    connect(ui->saveButtons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     loadPluginButton = ui->saveButtons->addButton(tr("Load plugin"), QDialogButtonBox::ActionRole);
     connect(loadPluginButton, &QPushButton::clicked, pluginsDialog, &R2PluginsDialog::loadPlugin);
     restoreDefaultsButton = ui->saveButtons->addButton(QDialogButtonBox::RestoreDefaults);
@@ -95,6 +96,13 @@ SettingsDialog::SettingsDialog(QWidget *parent)
 }
 
 SettingsDialog::~SettingsDialog() {}
+
+void SettingsDialog::done(int result)
+{
+    if (scripts->prepareToClose()) {
+        QDialog::done(result);
+    }
+}
 
 void SettingsDialog::resizeEvent(QResizeEvent *event)
 {

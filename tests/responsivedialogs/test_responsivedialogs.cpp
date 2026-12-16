@@ -21,6 +21,7 @@
 #include "dialogs/NewFileDialog.h"
 #include "dialogs/R2PluginsDialog.h"
 #include "dialogs/SaveProjectDialog.h"
+#include "dialogs/ScriptManagerWidget.h"
 #include "dialogs/ScriptManagerDialog.h"
 #include "dialogs/SetToDataDialog.h"
 #include "dialogs/TypesInteractionDialog.h"
@@ -39,6 +40,8 @@
 #include <QFileDialog>
 #include <QInputDialog>
 #include <QLabel>
+#include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScreen>
 #include <QScrollArea>
@@ -50,6 +53,8 @@
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
+#include <QTreeWidget>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -144,6 +149,66 @@ private slots:
         QVERIFY(!picker.findChild<QWidget *>("iaitoDialogHeader"));
         picker.reject();
         qunsetenv("IAITO_MOBILE_UI");
+    }
+
+    void closingScriptEditors_data()
+    {
+        QTest::addColumn<bool>("embedded");
+        QTest::newRow("settings") << true;
+        QTest::newRow("standalone") << false;
+    }
+
+    void closingScriptEditors()
+    {
+        QFETCH(bool, embedded);
+        std::unique_ptr<QDialog> dialog;
+        if (embedded) {
+            dialog.reset(new SettingsDialog);
+        } else {
+            dialog.reset(new ScriptManagerDialog);
+        }
+        dialog->setAttribute(Qt::WA_DeleteOnClose, false);
+        auto *scripts = dialog->findChild<ScriptManagerWidget *>();
+        QVERIFY(scripts);
+        auto *tree = scripts->findChild<QTreeWidget *>();
+        QVERIFY(tree);
+        const QString path = settings.filePath(embedded ? "settings.r2" : "standalone.r2");
+        QTreeWidgetItem fileItem;
+        fileItem.setData(0, Qt::UserRole, path);
+        emit tree->itemActivated(&fileItem, 0);
+        QPlainTextEdit *editor = nullptr;
+        for (auto *edit : scripts->findChildren<QPlainTextEdit *>()) {
+            if (!edit->isReadOnly()) {
+                editor = edit;
+            }
+        }
+        QVERIFY(editor);
+        auto answer = [](QMessageBox::StandardButton choice) {
+            QTimer::singleShot(0, [choice]() {
+                auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                QVERIFY(box);
+                box->button(choice)->click();
+            });
+        };
+        dialog->show();
+        const QString text = QStringLiteral("# café");
+        editor->insertPlainText(text);
+        answer(QMessageBox::Cancel);
+        QTest::keyClick(dialog.get(), Qt::Key_Escape);
+        QVERIFY(dialog->isVisible());
+        QCOMPARE(editor->toPlainText(), text);
+        QVERIFY(!QFile::exists(path));
+        answer(QMessageBox::Save);
+        dialog->accept();
+        QVERIFY(!dialog->isVisible());
+        dialog->show();
+        editor->insertPlainText("discard");
+        answer(QMessageBox::Discard);
+        dialog->close();
+        QVERIFY(!dialog->isVisible());
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), text.toUtf8());
     }
 
     void readableSettingsCombos()

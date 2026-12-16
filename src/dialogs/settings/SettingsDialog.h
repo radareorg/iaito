@@ -10,6 +10,7 @@
 
 class QPushButton;
 class R2PluginsDialog;
+class ScriptManagerWidget;
 class QTreeWidgetItem;
 
 namespace Ui {
@@ -32,10 +33,12 @@ protected:
     void resizeEvent(QResizeEvent *event) override;
 
 public slots:
+    void done(int result) override;
     void changePage(QTreeWidgetItem *current, QTreeWidgetItem *previous);
 
 private:
     std::unique_ptr<Ui::SettingsDialog> ui;
+    ScriptManagerWidget *scripts;
     R2PluginsDialog *pluginsDialog = nullptr;
     QPushButton *loadPluginButton = nullptr;
     QPushButton *restoreDefaultsButton = nullptr;
