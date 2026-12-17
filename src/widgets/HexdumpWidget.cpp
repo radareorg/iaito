@@ -196,7 +196,10 @@ HexdumpWidget::HexdumpWidget(MainWindow *main)
     qhelpers::bindFont(ui->structurePinsTree);
     qhelpers::bindFont(ui->structureCommandOutput, false);
     qhelpers::bindFont(ui->formatOutput, false);
-    setupFonts();
+    ui->hexDisasTextEdit->setFont(Config()->getFont());
+    connect(Config(), &Configuration::fontsUpdated, this, [this]() {
+        ui->hexDisasTextEdit->setFont(Config()->getFont());
+    });
 
     refreshDeferrer = createReplacingRefreshDeferrer<RVA>(false, [this](const RVA *offset) {
         refresh(offset ? *offset : RVA_INVALID);
@@ -223,7 +226,6 @@ HexdumpWidget::HexdumpWidget(MainWindow *main)
                 });
         });
 
-    connect(Config(), &Configuration::fontsUpdated, this, &HexdumpWidget::fontsUpdated);
     connect(Core(), &IaitoCore::refreshAll, this, [this]() { refresh(); });
     connect(Core(), &IaitoCore::refreshCodeViews, this, [this]() { refresh(); });
     connect(Core(), &IaitoCore::instructionChanged, this, [this]() { refresh(); });
@@ -516,13 +518,6 @@ void HexdumpWidget::on_parseBitsComboBox_currentTextChanged(const QString & /*ar
     refreshSelectionInfo();
 }
 
-void HexdumpWidget::setupFonts()
-{
-    QFont font = Config()->getFont();
-    ui->hexDisasTextEdit->setFont(font);
-    ui->hexTextView->setMonospaceFont(font);
-}
-
 void HexdumpWidget::refreshSelectionInfo()
 {
     // Guard against re-entry: updateParseWindow calls setPlainText on a
@@ -534,11 +529,6 @@ void HexdumpWidget::refreshSelectionInfo()
     refreshingSelection = true;
     selectionChanged(ui->hexTextView->getSelection());
     refreshingSelection = false;
-}
-
-void HexdumpWidget::fontsUpdated()
-{
-    setupFonts();
 }
 
 void HexdumpWidget::initStructures()

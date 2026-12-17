@@ -561,6 +561,8 @@ HexWidget::HexWidget(QWidget *parent)
         actionCopy->setEnabled(!selection.empty);
     });
 
+    QScrollArea::setFont(Config()->getFont());
+    monospaceFont = font();
     updateMetrics();
     updateItemLength();
 
@@ -583,14 +585,19 @@ HexWidget::~HexWidget() {}
 
 void HexWidget::setMonospaceFont(const QFont &font)
 {
-    if (!(font.styleHint() & QFont::Monospace)) {
-        /* FIXME: Use default monospace font
-        setFont(XXX); */
-    }
     QScrollArea::setFont(font);
-    monospaceFont = font.resolve(this->font());
+    if (monospaceFont == this->font()) {
+        return;
+    }
+    monospaceFont = this->font();
+    const int oldRows = visibleLines;
+    const int oldColumns = rowSizeBytes;
     updateMetrics();
-    fetchData();
+    // Sparse rows and highlights only depend on the visible byte range and row width.
+    if (visibleLines != oldRows || rowSizeBytes != oldColumns) {
+        fetchData();
+        syncScrollBar();
+    }
     updateCursorMeta();
 
     viewport()->update();

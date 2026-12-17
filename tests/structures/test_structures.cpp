@@ -14,6 +14,7 @@
 #include <QMenu>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSettings>
@@ -169,6 +170,33 @@ private slots:
         QByteArray bytes(4, 0);
         QVERIFY(data.copy(bytes.data(), 0x1000, 4));
         QCOMPARE(bytes.toHex(), QByteArray("78563412"));
+    }
+
+    void zoomUpdatesHexViewport()
+    {
+        const auto mode = Config()->getMemoryScrollBarMode();
+        const auto restore = qScopeGuard([mode] {
+            Config()->setMemoryScrollBarMode(mode);
+            Config()->setZoomFactor(1.0);
+        });
+        Config()->setMemoryScrollBarMode(Configuration::MemoryScrollBarMode::Bounded);
+        Config()->setZoomFactor(1.25);
+        HexWidget hex;
+        hex.resize(1100, 720);
+        hex.setFixedLineSize(16);
+        hex.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&hex));
+        QCOMPARE(hex.font().pointSizeF(), Config()->getFont().pointSizeF());
+        hex.seek(0x1000);
+        hex.selectRange(0x1000, 0x100b);
+        const int page = hex.verticalScrollBar()->pageStep();
+        QVERIFY(page > 16);
+        Config()->setZoomFactor(2.0);
+        QVERIFY(hex.verticalScrollBar()->pageStep() < page);
+        QCOMPARE(hex.getSelection().startAddress, RVA(0x1000));
+        QCOMPARE(hex.getSelection().endAddress, RVA(0x100b));
+        Config()->setZoomFactor(1.25);
+        QCOMPARE(hex.verticalScrollBar()->pageStep(), page);
     }
 
     void hexdumpPanelOptions()

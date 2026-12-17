@@ -76,8 +76,6 @@ private:
     void refresh(RVA addr);
     void selectHexPreview();
 
-    void setupFonts();
-
     void refreshSelectionInfo();
     void updateParseWindow(RVA start_address, RVA end_address);
     void clearParseWindow();
@@ -122,8 +120,6 @@ private slots:
     void on_parseEndianComboBox_currentTextChanged(const QString &arg1);
     // Handle endianness combo change for value display
     void on_valueEndian_currentIndexChanged(int index);
-
-    void fontsUpdated();
 
     void on_hexSideTab_2_currentChanged(int index);
     void on_copyMD5_clicked();
