@@ -8,12 +8,6 @@
 #include "IaitoTypes.h"
 #include "common/Radare2Compat.h"
 
-// Workaround for compile errors on Windows
-#ifdef Q_OS_WIN
-#undef min
-#undef max
-#endif // Q_OS_WIN
-
 // radare2 list iteration macros
 #define IaitoRListForeach(list, it, type, x) \
     if (list) \
