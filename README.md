@@ -19,9 +19,15 @@ iaito is the official graphical interface for radare2, a libre reverse engineeri
 
 For touchscreens, select **Tablet** in **Settings → Appearance → Interface Theme**.
 This Adwaita-inspired light theme provides large controls and list rows, swipe scrolling with
-momentum and edge bounce, and long-press context menus. Pinch disassembly, hex and graph
-views to zoom. Swipe tab strips to scroll them and tap a tab to select it. Other
-interface themes also support touch controls on iOS and Android.
+momentum and edge bounce, and long-press context menus. Swipe tab strips to scroll them
+and tap a tab to select it. Other interface themes also support touch controls on iOS
+and Android.
+
+Pinch a disassembly, hexdump or decompiler view to resize the text in all three views.
+You can also use `Ctrl++` and `Ctrl+-` (`Cmd++` and `Cmd+-` on macOS). Lists follow the
+**Interface Font** size by default. To zoom lists and other panels along with the code,
+turn off **Settings → Appearance → Zoom code views only**. Pinching a graph zooms it
+independently.
 
 Get help, updates, meet the community or discuss about development in these channels:
 
