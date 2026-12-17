@@ -21,6 +21,12 @@
 
 #include <r_core.h>
 
+// Keep Windows headers pulled in by r_core.h from shadowing std::min and std::max.
+#ifdef _WIN32
+#undef min
+#undef max
+#endif
+
 #if R2_VERSION_NUMBER < 60000
 #error "iaito requires radare2 6.0.0 or newer"
 #endif
