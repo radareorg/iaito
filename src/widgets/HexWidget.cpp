@@ -395,22 +395,24 @@ HexWidget::HexWidget(QWidget *parent)
     actionsItemFormat.at(ItemFormatFloat)->setEnabled(false);
 
     rowSizeMenu = new QMenu(tr("Bytes per Row"), this);
+    rowSizeMenu->setObjectName(QStringLiteral("bytesPerRowMenu"));
     auto columnsActionGroup = new QActionGroup(this);
     for (int i = 1; i <= MAX_LINE_WIDTH_PRESET; i *= 2) {
         QAction *action = new QAction(QString::number(i), rowSizeMenu);
+        action->setData(i);
         action->setCheckable(true);
         action->setActionGroup(columnsActionGroup);
-        connect(action, &QAction::triggered, this, [=, this]() { setFixedLineSize(i); });
+        connect(action, &QAction::triggered, this, [this, i]() { setFixedLineSize(i); });
         rowSizeMenu->addAction(action);
     }
-    rowSizeMenu->addSeparator();
-    actionRowSizePowerOf2 = new QAction(tr("Power of 2"), this);
-    actionRowSizePowerOf2->setCheckable(true);
-    actionRowSizePowerOf2->setActionGroup(columnsActionGroup);
-    connect(actionRowSizePowerOf2, &QAction::triggered, this, [this]() {
-        setColumnMode(ColumnMode::PowerOf2);
+    actionDynamicColumns = new QAction(tr("Dynamic Columns"), this);
+    actionDynamicColumns->setObjectName(QStringLiteral("dynamicColumns"));
+    actionDynamicColumns->setCheckable(true);
+    actionDynamicColumns->setToolTip(
+        tr("Fit bytes per row to the view width. Turn off to keep the current row size."));
+    connect(actionDynamicColumns, &QAction::triggered, this, [this](bool dynamic) {
+        setColumnMode(dynamic ? ColumnMode::PowerOf2 : ColumnMode::Fixed);
     });
-    rowSizeMenu->addAction(actionRowSizePowerOf2);
 
     actionItemBigEndian = new QAction(tr("Big Endian"), this);
     actionItemBigEndian->setCheckable(true);
@@ -702,25 +704,11 @@ void HexWidget::updateCounts()
 
     itemColumns = rowSizeBytes / itemGroupByteLen();
 
-    // ensure correct action is selected when changing line size
-    // programmatically
-    if (columnMode == ColumnMode::Fixed) {
-        int w = 1;
-        const auto &actions = rowSizeMenu->actions();
-        for (auto action : actions) {
-            action->setChecked(false);
-        }
-        for (auto action : actions) {
-            if (w > MAX_LINE_WIDTH_PRESET) {
-                break;
-            }
-            if (rowSizeBytes == w) {
-                action->setChecked(true);
-            }
-            w *= 2;
-        }
-    } else if (columnMode == ColumnMode::PowerOf2) {
-        actionRowSizePowerOf2->setChecked(true);
+    actionDynamicColumns->setChecked(columnMode == ColumnMode::PowerOf2);
+    for (QAction *action : rowSizeMenu->actions()) {
+        const int bytes = action->data().toInt();
+        action->setEnabled(bytes % itemGroupByteLen() == 0);
+        action->setChecked(bytes == rowSizeBytes);
     }
 
     updateAreasPosition();
@@ -733,13 +721,7 @@ void HexWidget::setFixedLineSize(int lineSize)
         return;
     }
     rowSizeBytes = lineSize;
-    columnMode = ColumnMode::Fixed;
-
-    updateCounts();
-    fetchData();
-    updateCursorMeta();
-
-    viewport()->update();
+    setColumnMode(ColumnMode::Fixed);
 }
 
 void HexWidget::setColumnMode(ColumnMode mode)
@@ -749,6 +731,7 @@ void HexWidget::setColumnMode(ColumnMode mode)
     updateCounts();
     fetchData();
     updateCursorMeta();
+    syncScrollBar();
 
     viewport()->update();
 }
@@ -1663,6 +1646,7 @@ void HexWidget::addViewOptionsMenu(QMenu *parent)
 
     setMenuIcon(rowSizeMenu, MenuIcon::BytesPerRow, viewColor);
     m->addMenu(rowSizeMenu);
+    m->addAction(actionDynamicColumns);
 
     m->addSeparator();
     m->addAction(actionSparse);

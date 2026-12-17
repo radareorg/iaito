@@ -6,6 +6,7 @@
 #include "widgets/HexdumpWidget.h"
 
 #include <QComboBox>
+#include <QContextMenuEvent>
 #include <QFile>
 #include <QFileInfo>
 #include <QLabel>
@@ -197,6 +198,68 @@ private slots:
         QCOMPARE(hex.getSelection().endAddress, RVA(0x100b));
         Config()->setZoomFactor(1.25);
         QCOMPARE(hex.verticalScrollBar()->pageStep(), page);
+    }
+
+    void hexColumnMode()
+    {
+        const auto restore = qScopeGuard([] { Config()->setZoomFactor(1.0); });
+        HexWidget hex;
+        hex.resize(1100, 620);
+        hex.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&hex));
+        hex.seek(0x1000);
+        auto *sizes = hex.findChild<QMenu *>("bytesPerRowMenu");
+        auto *dynamic = hex.findChild<QAction *>("dynamicColumns");
+        QVERIFY(sizes && dynamic && dynamic->isChecked());
+        bool found = false;
+        connect(&hex, &HexWidget::contextMenuAboutToShow, this, [&](QMenu *menu) {
+            QTimer::singleShot(0, menu, [&, menu]() {
+                menu->close();
+                for (auto *submenu : menu->findChildren<QMenu *>()) {
+                    const auto actions = submenu->actions();
+                    const int index = actions.indexOf(sizes->menuAction());
+                    if (index >= 0) {
+                        found = actions.value(index + 1) == dynamic;
+                    }
+                }
+            });
+        });
+        QContextMenuEvent event(QContextMenuEvent::Keyboard, QPoint());
+        QApplication::sendEvent(hex.viewport(), &event);
+        QVERIFY(found);
+
+        const int wide = hex.itemRowByteLen();
+        dynamic->trigger();
+        QCOMPARE(hex.getColumnMode(), HexWidget::ColumnMode::Fixed);
+        hex.resize(320, 620);
+        Config()->setZoomFactor(2.0);
+        QCOMPARE(hex.itemRowByteLen(), wide);
+        QVERIFY(hex.horizontalScrollBar()->maximum() > 0);
+        dynamic->trigger();
+        QVERIFY(hex.itemRowByteLen() < wide);
+        const int narrow = hex.itemRowByteLen();
+        QVERIFY(narrow < 16);
+        hex.resize(1100, 620);
+        QTRY_VERIFY(hex.itemRowByteLen() > narrow);
+
+        QAction *sixteen = nullptr;
+        for (auto *action : sizes->actions()) {
+            if (action->data().toInt() == 16) {
+                sixteen = action;
+            }
+        }
+        QVERIFY(sixteen);
+        sixteen->trigger();
+        QVERIFY(!dynamic->isChecked());
+        Config()->setZoomFactor(0.75);
+        hex.resize(480, 620);
+        QCoreApplication::processEvents();
+        QCOMPARE(hex.itemRowByteLen(), 16);
+        QVERIFY(sixteen->isChecked());
+        QSignalSpy moved(&hex, &HexWidget::positionChanged);
+        QTest::keyClick(&hex, Qt::Key_Down);
+        QCOMPARE(moved.count(), 1);
+        QCOMPARE(moved.first().first().toULongLong(), 0x1010ULL);
     }
 
     void hexdumpPanelOptions()

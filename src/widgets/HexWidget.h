@@ -310,7 +310,9 @@ public:
      * @param bytes line size in bytes.
      */
     void setFixedLineSize(int bytes);
+    int itemRowByteLen() const { return rowSizeBytes; }
     void setColumnMode(ColumnMode mode);
+    ColumnMode getColumnMode() const { return columnMode; }
     void setSparse(bool enabled);
 
     /**
@@ -498,8 +500,6 @@ private:
 
     inline int itemRowCharLen() const { return itemColumns * columnExCharLen() - columnSpacing; }
 
-    inline int itemRowByteLen() const { return rowSizeBytes; }
-
     inline int bytesPerScreen() const { return itemRowByteLen() * visibleLines; }
 
     inline qreal itemRowWidth() const { return itemRowCharLen() * charWidth; }
@@ -578,7 +578,7 @@ private:
     const QString hexPrefix = QStringLiteral("0x");
 
     QMenu *rowSizeMenu;
-    QAction *actionRowSizePowerOf2;
+    QAction *actionDynamicColumns;
     QList<QAction *> actionsItemSize;
     QList<QAction *> actionsItemFormat;
     QAction *actionItemBigEndian;
