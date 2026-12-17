@@ -157,6 +157,8 @@ private slots:
         Config()->setFont(QFont("Inconsolata", 13));
         Config()->setZoomFactor(1.0);
         selectTheme("Dark");
+        // Drain font refreshes queued by the previous test's main window.
+        QCoreApplication::sendPostedEvents(Config(), QEvent::MetaCall);
     }
 
     void themePreservesCodeFont()
@@ -246,6 +248,34 @@ private slots:
         QCOMPARE(Config()->getSmallFont().pixelSize(), 10);
     }
 
+    void fractionalPixelZoom()
+    {
+        QFont font("Inconsolata");
+        font.setPixelSize(10);
+        Config()->setFont(font);
+        AppearanceOptionsWidget appearance(nullptr);
+        auto *zoom = appearance.findChild<QSpinBox *>("fontZoomBox");
+        QVERIFY(zoom);
+        QSignalSpy updates(Config(), &Configuration::fontsUpdated);
+        QSignalSpy changes(Config(), &Configuration::zoomFactorChanged);
+        Config()->setZoomFactor(1.034);
+        QCOMPARE(Config()->getZoomFactor(), 1.034);
+        QCOMPARE(zoom->value(), 103);
+        QCOMPARE(Config()->getFont().pixelSize(), 10);
+        QCOMPARE(updates.count(), 0);
+        Config()->setZoomFactor(1.034);
+        QCOMPARE(changes.count(), 1);
+        Config()->setZoomFactor(Config()->getZoomFactor() * 1.065);
+        QCOMPARE(Config()->getFont().pixelSize(), 11);
+        QCOMPARE(updates.count(), 1);
+        QCOMPARE(zoom->value(), 110);
+        zoom->setValue(10);
+        QCOMPARE(Config()->getFont().pixelSize(), 1);
+        Config()->setZoomFactor(0.0);
+        QCOMPARE(Config()->getZoomFactor(), 0.1);
+        QCOMPARE(updates.count(), 2);
+    }
+
     void codeZoomScope()
     {
         Config()->setInterfaceFontSize(16);
@@ -265,16 +295,20 @@ private slots:
         auto *bytes = hex->findChild<HexWidget *>();
         auto *source = decompiler->findChild<QPlainTextEdit *>("textEdit");
         QVERIFY(listing && strings && structures && output && bytes && source);
-        auto *zoomIn = main.findChild<QAction *>("actionZoomIn");
-        auto *zoomOut = main.findChild<QAction *>("actionZoomOut");
         auto *reset = main.findChild<QAction *>("actionZoomReset");
-        QVERIFY(zoomIn && zoomOut && reset);
+        QVERIFY(reset);
         AppearanceOptionsWidget appearance(nullptr);
         auto *scope = appearance.findChild<QCheckBox *>("codeZoomOnlyCheckBox");
+        auto *zoom = appearance.findChild<QSpinBox *>("fontZoomBox");
+        QVERIFY(zoom);
         QVERIFY(scope && scope->isChecked());
+        main.showNormal();
+        main.activateWindow();
+        QTRY_VERIFY(main.isActiveWindow());
         QSignalSpy lists(Config(), &Configuration::listFontChanged);
         QSignalSpy panels(Config(), &Configuration::panelFontChanged);
-        zoomIn->trigger();
+        QTest::keyClick(&main, Qt::Key_Plus, Qt::ControlModifier);
+        QCOMPARE(zoom->value(), 110);
         QCOMPARE(Config()->getZoomFactor(), 1.1);
         for (auto *view : QList<QWidget *>{disasm->getTextWidget(), bytes, source}) {
             QCOMPARE(view->font().pointSizeF(), 14.3);
@@ -291,9 +325,10 @@ private slots:
         QVERIFY(!QSettings().value("codeZoomOnly", true).toBool());
         QCOMPARE(listing->font().pointSizeF(), 14.3);
         QCOMPARE(output->font().pointSizeF(), 14.3);
-        zoomOut->trigger();
+        QTest::keyClick(&main, Qt::Key_Minus, Qt::ControlModifier);
+        QCOMPARE(zoom->value(), 100);
         QCOMPARE(listing->font().pointSizeF(), 13.0);
-        zoomOut->trigger();
+        QTest::keyClick(&main, Qt::Key_Minus, Qt::ControlModifier);
         QCOMPARE(listing->font().pointSizeF(), 11.7);
         scope->click();
         QCOMPARE(listing->font().pointSize(), 16);

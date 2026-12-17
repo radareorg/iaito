@@ -634,12 +634,17 @@ const QFont Configuration::getBaseFont() const
     return font;
 }
 
+static int zoomedPixelSize(int pixels, qreal zoom)
+{
+    return qMax(int(pixels * zoom), 1);
+}
+
 const QFont Configuration::getFont() const
 {
     QFont font = getBaseFont();
     qreal zoom = getZoomFactor();
     if (font.pixelSize() > 0) {
-        font.setPixelSize(qMax(int(font.pixelSize() * zoom), 1));
+        font.setPixelSize(zoomedPixelSize(font.pixelSize(), zoom));
     } else {
         font.setPointSizeF(font.pointSizeF() * zoom);
     }
@@ -754,9 +759,20 @@ qreal Configuration::getZoomFactor() const
 
 void Configuration::setZoomFactor(qreal zoom)
 {
-    s.setValue("zoomFactor", qMax(zoom, 0.1));
-    emit fontsUpdated();
+    const qreal previous = getZoomFactor();
+    zoom = qMax(zoom, 0.1);
+    if (qFuzzyCompare(previous, zoom)) {
+        return;
+    }
+    // Keep fractional pinch steps, even when they round to the same pixel size.
+    s.setValue("zoomFactor", zoom);
+    emit zoomFactorChanged(zoom);
+    const int pixels = getBaseFont().pixelSize();
+    if (pixels <= 0 || zoomedPixelSize(pixels, previous) != zoomedPixelSize(pixels, zoom)) {
+        emit fontsUpdated();
+    }
     if (!isCodeZoomOnly()) {
+        // Some panels scale the interface font, which may have a different size.
         emit panelFontChanged();
     }
 }

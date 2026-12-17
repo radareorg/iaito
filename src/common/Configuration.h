@@ -319,6 +319,7 @@ public:
 public slots:
     void refreshFont();
 signals:
+    void zoomFactorChanged(qreal zoom);
     void fontsUpdated();
     void panelFontChanged();
     void listFontChanged();

@@ -206,6 +206,10 @@ AppearanceOptionsWidget::AppearanceOptionsWidget(SettingsDialog *dialog)
         static_cast<void (QSpinBox::*)(int)>(&QSpinBox::valueChanged),
         this,
         &AppearanceOptionsWidget::onFontZoomBoxValueChanged);
+    connect(Config(), &Configuration::zoomFactorChanged, this, [this](qreal zoom) {
+        QSignalBlocker blocker(ui->fontZoomBox);
+        ui->fontZoomBox->setValue(qRound(zoom * 100));
+    });
     connect(
         ui->codeZoomOnlyCheckBox, &QCheckBox::toggled, Config(), &Configuration::setCodeZoomOnly);
 
@@ -381,7 +385,6 @@ void AppearanceOptionsWidget::on_fontResetButton_clicked()
 {
     Config()->resetFont();
     Config()->setZoomFactor(1.0);
-    ui->fontZoomBox->setValue(100);
 }
 
 void AppearanceOptionsWidget::on_themeComboBox_currentIndexChanged(int index)
