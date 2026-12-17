@@ -1,4 +1,5 @@
 #include "DecompilerTextEdit.h"
+#include "common/theme/TouchScrollController.h"
 
 #include <algorithm>
 #include <QAbstractTextDocumentLayout>
@@ -24,6 +25,7 @@ DecompilerTextEdit::DecompilerTextEdit(QWidget *parent)
     foldArea->setToolTip(tr("Click an arrow to collapse or expand a { ... } block"));
     foldArea->setMouseTracking(true);
     foldArea->installEventFilter(this);
+    TouchScrollController::enableTextZoom(this, TouchScrollController::TextZoom::Code, foldArea);
     connect(this, &QPlainTextEdit::updateRequest, this, [this](const QRect &rect, int dy) {
         if (foldArea->height() != viewport()->height()) {
             updateFoldAreaGeometry();
