@@ -230,10 +230,10 @@ QVariant FunctionModel::data(const QModelIndex &index, int role) const
         // %1").arg(function.offset));
         const QStringList &summary = Core()->cmdList(
             QStringLiteral("pdsf @ %1").arg(function.offset));
-        const QFont &fnt = Config()->getFont();
+        const QFont &fnt = defaultFont;
         QFontMetrics fm{fnt};
 
-        // elide long strings using current disasm font metrics
+        // Elide long strings using the list font metrics.
         QStringList highlights;
         for (const QString &s : summary) {
             highlights << fm.elidedText(s, Qt::ElideRight, kMaxTooltipWidth);
@@ -534,8 +534,8 @@ FunctionsWidget::FunctionsWidget(MainWindow *main)
     setTooltipStylesheet();
     connect(Config(), &Configuration::colorsUpdated, this, &FunctionsWidget::setTooltipStylesheet);
 
-    QFont default_font = Config()->getFont();
-    QFont highlight_font = Config()->getFont();
+    QFont default_font = Config()->getSmallFont();
+    QFont highlight_font = default_font;
     highlight_font.setBold(true);
 
     functionModel = new FunctionModel(
@@ -544,9 +544,9 @@ FunctionsWidget::FunctionsWidget(MainWindow *main)
     setModels(functionProxyModel, FunctionModel::NameColumn);
     ui->treeView->sortByColumn(FunctionModel::NameColumn, Qt::AscendingOrder);
 
-    connect(Config(), &Configuration::fontsUpdated, this, [this]() {
-        functionModel->defaultFont = Config()->getFont();
-        functionModel->highlightFont = Config()->getFont();
+    connect(Config(), &Configuration::listFontChanged, this, [this]() {
+        functionModel->defaultFont = Config()->getSmallFont();
+        functionModel->highlightFont = functionModel->defaultFont;
         functionModel->highlightFont.setBold(true);
         const int rows = functionModel->rowCount();
         const int cols = functionModel->columnCount();

@@ -85,7 +85,8 @@ ConsoleWidget::ConsoleWidget(MainWindow *main)
     , historyDownShortcut(nullptr)
 {
     ui->setupUi(this);
-    TouchScrollController::enableTextZoom(ui->outputTextEdit);
+    TouchScrollController::enableTextZoom(
+        ui->outputTextEdit, TouchScrollController::TextZoom::Panel);
 
     // Adjust console lineedit
     ui->r2InputLineEdit->setTextMargins(10, 0, 0, 0);
@@ -168,7 +169,7 @@ ConsoleWidget::ConsoleWidget(MainWindow *main)
 
     connect(ui->r2InputLineEdit, &QLineEdit::editingFinished, this, &ConsoleWidget::disableCompletion);
 
-    connect(Config(), &Configuration::fontsUpdated, this, &ConsoleWidget::setupFont);
+    connect(Config(), &Configuration::panelFontChanged, this, &ConsoleWidget::setupFont);
 
     connect(
         ui->inputCombo,
@@ -260,7 +261,7 @@ QWidget *ConsoleWidget::widgetToFocusOnRaise()
 
 void ConsoleWidget::setupFont()
 {
-    ui->outputTextEdit->setFont(Config()->getSmallFont());
+    ui->outputTextEdit->setFont(Config()->getPanelFont());
 }
 
 void ConsoleWidget::addOutput(const QString &msg)

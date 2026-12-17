@@ -226,7 +226,7 @@ SwitchTablesWidget::SwitchTablesWidget(MainWindow *main)
     controls->casesView->setModel(static_cast<QAbstractItemModel *>(casesProxy));
     controls->casesView->setMainWindow(main);
     controls->casesView->sortByColumn(SwitchCasesModel::ValueColumn, Qt::AscendingOrder);
-    qhelpers::bindFont(controls->casesView, false, true);
+    qhelpers::bindFont(controls->casesView, true, true);
     qhelpers::setVerticalScrollMode(controls->casesView);
 
     auto refreshAction = ui->treeView->getItemContextMenu()->addAction(tr("Refresh"));

@@ -93,7 +93,7 @@ void SimpleTextGraphView::drawBlock(QPainter &p, GraphView::GraphBlock &block, b
 
     const qreal padding = charWidth;
 
-    p.setFont(Config()->getFont());
+    p.setFont(font());
 
     auto &content = blockContent[block.entry];
     p.setPen(QPen(graphNodeColor, 1));

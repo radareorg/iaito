@@ -76,7 +76,7 @@ AssemblerDialog::AssemblerDialog(QWidget *parent)
     qhelpers::bindFont(assemblyTextEdit, false, true);
     qhelpers::bindFont(bytesTextEdit, false, true);
     qhelpers::bindFont(instructionFilterLineEdit, false, true);
-    qhelpers::bindFont(instructionTreeWidget, false, true);
+    qhelpers::bindFont(instructionTreeWidget, true, true);
 
     auto *formLayout = new QFormLayout;
     formLayout->setContentsMargins(0, 0, 0, 0);

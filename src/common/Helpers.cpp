@@ -181,14 +181,18 @@ void setCheckedWithoutSignals(QAbstractButton *button, bool checked)
 void bindFont(QWidget *view, bool smallFont, bool monospace)
 {
     auto apply = [view, smallFont, monospace]() {
-        QFont f = smallFont ? Config()->getSmallFont() : Config()->getFont();
+        QFont f = smallFont ? Config()->getSmallFont() : Config()->getPanelFont();
         if (monospace) {
             f.setStyleHint(QFont::Monospace);
         }
         view->setFont(f);
     };
     apply();
-    QObject::connect(Config(), &Configuration::fontsUpdated, view, apply);
+    QObject::connect(
+        Config(),
+        smallFont ? &Configuration::listFontChanged : &Configuration::panelFontChanged,
+        view,
+        apply);
 }
 
 // Monospace code font scaled to the size of the regular UI font
@@ -208,7 +212,10 @@ QFont logFont()
 void bindLogFont(QWidget *view)
 {
     view->setFont(logFont());
-    QObject::connect(Config(), &Configuration::fontsUpdated, view, [view]() {
+    QObject::connect(Config(), &Configuration::panelFontChanged, view, [view]() {
+        view->setFont(logFont());
+    });
+    QObject::connect(Config(), &Configuration::interfaceFontChanged, view, [view]() {
         view->setFont(logFont());
     });
 }

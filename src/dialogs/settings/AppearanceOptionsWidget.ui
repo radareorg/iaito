@@ -199,6 +199,16 @@
        </property>
       </widget>
      </item>
+     <item row="8" column="0" colspan="2">
+      <widget class="QCheckBox" name="codeZoomOnlyCheckBox">
+       <property name="text">
+        <string>Zoom code views only</string>
+       </property>
+       <property name="toolTip">
+        <string>Zoom disassembly, hexdump and decompiler views. Keep lists at the interface font size.</string>
+       </property>
+      </widget>
+     </item>
      <item row="2" column="0">
       <widget class="QLabel" name="languageLabel">
        <property name="text">

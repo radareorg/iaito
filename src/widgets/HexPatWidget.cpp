@@ -52,7 +52,7 @@ HexPatWidget::HexPatWidget(MainWindow *main)
     , ui(new Ui::HexPatWidget)
 {
     ui->setupUi(this);
-    ui->patternsTree->setFont(Config()->getFont());
+    qhelpers::bindFont(ui->patternsTree);
     qhelpers::setVerticalScrollMode(ui->patternsTree);
     ui->patternsTree->header()->setStretchLastSection(true);
 
@@ -92,9 +92,6 @@ HexPatWidget::HexPatWidget(MainWindow *main)
             QApplication::clipboard()->setText(fields.join(QLatin1Char('\t')));
         });
         menu.exec(ui->patternsTree->viewport()->mapToGlobal(pos));
-    });
-    connect(Config(), &Configuration::fontsUpdated, this, [this]() {
-        ui->patternsTree->setFont(Config()->getFont());
     });
     connect(Core(), &IaitoCore::refreshAll, this, &HexPatWidget::updateAvailability);
     updateAvailability();

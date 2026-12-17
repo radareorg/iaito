@@ -4,6 +4,7 @@
 #include "common/Configuration.h"
 #include "common/Decompiler.h"
 #include "common/FilePaths.h"
+#include "common/Helpers.h"
 #include "common/Json.h"
 #include "common/theme/TouchScrollController.h"
 #include "core/MainWindow.h"
@@ -434,11 +435,8 @@ BinaryComparisonWidget::BinaryComparisonWidget(MainWindow *main)
     ui->patchFormat->addItem(tr("xpatch"), QStringLiteral("-X"));
     ui->patchFormat->addItem(tr("Unified binary diff"), QStringLiteral("-u"));
     ui->patchFormat->addItem(tr("radare2 write script"), QStringLiteral("-r"));
-    ui->patchPreview->setFont(Config()->getFont());
-    TouchScrollController::enableTextZoom(ui->patchPreview);
-    connect(Config(), &Configuration::fontsUpdated, this, [this] {
-        ui->patchPreview->setFont(Config()->getFont());
-    });
+    qhelpers::bindFont(ui->patchPreview, false);
+    TouchScrollController::enableTextZoom(ui->patchPreview, TouchScrollController::TextZoom::Panel);
     connect(
         ui->generatePatchButton,
         &QPushButton::clicked,

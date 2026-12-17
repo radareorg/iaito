@@ -93,7 +93,7 @@ bool registerPreviewForToken(const QString &token, RegisterPreview *preview)
 
 QString previewContainerStart()
 {
-    const QFont &fnt = Config()->getFont();
+    const QFont &fnt = Config()->getPanelFont();
     return QStringLiteral(
                "<html><div style=\"font-family: %1; font-size: %2pt; white-space: nowrap;\">")
         .arg(fnt.family().toHtmlEscaped())

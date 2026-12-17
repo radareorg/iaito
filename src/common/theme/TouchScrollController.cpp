@@ -408,7 +408,7 @@ TouchScrollAdapter *TouchScrollController::pixelScrollAdapter(QAbstractScrollAre
     return adapter ? adapter : new TouchScrollAdapter(area);
 }
 
-void TouchScrollController::enableTextZoom(QAbstractScrollArea *area)
+void TouchScrollController::enableTextZoom(QAbstractScrollArea *area, TextZoom scope)
 {
     if (area->property("iaitoTextZoom").toBool()) {
         return;
@@ -423,7 +423,11 @@ void TouchScrollController::enableTextZoom(QAbstractScrollArea *area)
         transform,
         &TouchTransformController::transformed,
         area,
-        [area](qreal scale, const QPointF &previous, const QPointF &center) {
+        [area, scope](qreal scale, const QPointF &previous, const QPointF &center) {
+            if (scope == TextZoom::Panel && Config()->isCodeZoomOnly()) {
+                scrollBy(area, center - previous);
+                return;
+            }
             const qreal oldZoom = Config()->getZoomFactor();
             const qreal zoom = qBound(0.3, oldZoom * scale, 4.0);
             const int oldLineHeight = qMax(1, area->fontMetrics().lineSpacing());

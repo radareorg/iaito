@@ -18,7 +18,7 @@ ListDockWidget::ListDockWidget(MainWindow *main, SearchBarPolicy searchBarPolicy
     , searchBarPolicy(searchBarPolicy)
 {
     ui->setupUi(this);
-    qhelpers::bindFont(ui->treeView, false, true);
+    qhelpers::bindFont(ui->treeView, true, true);
 
     if (searchBarPolicy != SearchBarPolicy::Hide) {
         // Ctrl-F to show/hide the filter entry

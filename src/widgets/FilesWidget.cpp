@@ -23,7 +23,7 @@ FilesWidget::FilesWidget(MainWindow *main)
     filesModel = new QStandardItemModel(this);
     filesView = new QTableView(this);
     filesView->setModel(filesModel);
-    qhelpers::bindFont(filesView, false, true);
+    qhelpers::bindFont(filesView, true, true);
     filesView->verticalHeader()->setVisible(false);
     filesView->setSelectionBehavior(QAbstractItemView::SelectRows);
     filesView->setSelectionMode(QAbstractItemView::SingleSelection);

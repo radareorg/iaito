@@ -44,7 +44,7 @@ XrefsDialog::XrefsDialog(MainWindow *main, QWidget *parent, bool hideXrefFrom)
         &QPlainTextEdit::cursorPositionChanged,
         this,
         &XrefsDialog::highlightCurrentLine);
-    connect(Config(), &Configuration::fontsUpdated, this, &XrefsDialog::setupPreviewFont);
+    connect(Config(), &Configuration::panelFontChanged, this, &XrefsDialog::setupPreviewFont);
 
     connect(
         ui->toTreeWidget->selectionModel(),

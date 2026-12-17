@@ -624,6 +624,9 @@ private slots:
         auto *hex = main.findChild<HexdumpWidget *>();
         auto *decompiler = main.findChild<DecompilerWidget *>();
         QVERIFY(disasm && hex && decompiler);
+        auto *strings = main.findChild<QAbstractItemView *>("stringsTreeView");
+        QVERIFY(strings);
+        const QFont listFont = strings->font();
         for (auto *dock : QList<IaitoDockWidget *>{disasm, hex, decompiler}) {
             dock->raiseMemoryWidget();
             QCoreApplication::processEvents();
@@ -637,6 +640,7 @@ private slots:
             Config()->setZoomFactor(1.0);
             pinch(area->viewport(), 2.0);
             QTRY_VERIFY(Config()->getZoomFactor() > 1.3);
+            QCOMPARE(strings->font(), listFont);
             const qreal enlarged = Config()->getZoomFactor();
             pinch(area->viewport(), 0.5);
             QTRY_VERIFY(Config()->getZoomFactor() < enlarged);

@@ -226,7 +226,7 @@ TypesWidget::TypesWidget(MainWindow *main)
     ui->splitter->setSizes(QList<int>() << 300 << 300);
 
     setupDetailFont();
-    connect(Config(), &Configuration::fontsUpdated, this, &TypesWidget::setupDetailFont);
+    connect(Config(), &Configuration::panelFontChanged, this, &TypesWidget::setupDetailFont);
     connect(Config(), &Configuration::colorsUpdated, this, &TypesWidget::updateTypeDetail);
 }
 
@@ -446,7 +446,7 @@ void TypesWidget::typeItemDoubleClicked(const QModelIndex &index)
 
 void TypesWidget::setupDetailFont()
 {
-    ui->typeDetailTextEdit->setFont(Config()->getFont());
+    ui->typeDetailTextEdit->setFont(Config()->getPanelFont());
 }
 
 void TypesWidget::onTypeClicked(const QModelIndex &)

@@ -215,6 +215,7 @@ Configuration::Configuration()
     , interfaceFontTheme(QStringLiteral("Native"))
 {
     mPtr = this;
+    connect(this, &Configuration::panelFontChanged, this, &Configuration::listFontChanged);
     if (!s.isWritable()) {
         QMessageBox::critical(
             nullptr,
@@ -375,7 +376,7 @@ void Configuration::resetAll()
     s.clear();
 
     loadInitial();
-    emit fontsUpdated();
+    refreshFont();
 }
 
 /**
@@ -457,7 +458,8 @@ Theme Configuration::nativeEngineTheme()
 void Configuration::loadEngineTheme(const Theme &t)
 {
     QScopedValueRollback<bool> guard(applyingTheme, true);
-    const QFont previousFont = getFont();
+    const QFont previousFont = getBaseFont();
+    const QFont previousInterfaceFont = getInterfaceFont();
     defaultInterfaceFont = t.fonts.custom ? t.fonts.base : defaultAppFont;
     interfaceFontTheme = t.name.isEmpty() ? getCurrentTheme()->name : t.name;
     qApp->setStyleSheet(QString());
@@ -479,8 +481,10 @@ void Configuration::loadEngineTheme(const Theme &t)
     if (qApp->font() != interfaceFont) {
         applyInterfaceFont(interfaceFont);
     }
-    if (getFont() != previousFont) {
-        emit fontsUpdated();
+    if (getBaseFont() != previousFont) {
+        refreshFont();
+    } else if (isCodeZoomOnly() && interfaceFont != previousInterfaceFont) {
+        emit listFontChanged();
     }
     emit interfaceFontChanged();
 }
@@ -642,21 +646,39 @@ const QFont Configuration::getFont() const
     return font;
 }
 
+QFont Configuration::getPanelFont() const
+{
+    return isCodeZoomOnly() ? getBaseFont() : getFont();
+}
+
 const QFont Configuration::getSmallFont(bool zoomed) const
 {
-    return zoomed ? getFont() : getBaseFont();
+    if (!zoomed) {
+        return getBaseFont();
+    }
+    if (!isCodeZoomOnly()) {
+        return getFont();
+    }
+    QFont font = getBaseFont();
+    const QFont ui = getInterfaceFont();
+    if (ui.pixelSize() > 0) {
+        font.setPixelSize(ui.pixelSize());
+    } else {
+        font.setPointSizeF(ui.pointSizeF());
+    }
+    return font;
 }
 
 void Configuration::setFont(const QFont &font)
 {
     s.setValue("font", font);
-    emit fontsUpdated();
+    refreshFont();
 }
 
 void Configuration::resetFont()
 {
     s.remove("font");
-    emit fontsUpdated();
+    refreshFont();
 }
 
 QString Configuration::interfaceFontSizeKey() const
@@ -693,6 +715,9 @@ bool Configuration::hasCustomInterfaceFontSize() const
 void Configuration::updateInterfaceFont()
 {
     applyInterfaceFont(getInterfaceFont());
+    if (isCodeZoomOnly()) {
+        emit listFontChanged();
+    }
     emit interfaceFontChanged();
 }
 
@@ -718,6 +743,7 @@ void Configuration::resetInterfaceFontSize()
 void Configuration::refreshFont()
 {
     emit fontsUpdated();
+    emit panelFontChanged();
 }
 
 qreal Configuration::getZoomFactor() const
@@ -730,6 +756,23 @@ void Configuration::setZoomFactor(qreal zoom)
 {
     s.setValue("zoomFactor", qMax(zoom, 0.1));
     emit fontsUpdated();
+    if (!isCodeZoomOnly()) {
+        emit panelFontChanged();
+    }
+}
+
+bool Configuration::isCodeZoomOnly() const
+{
+    return s.value("codeZoomOnly", true).toBool();
+}
+
+void Configuration::setCodeZoomOnly(bool enabled)
+{
+    if (isCodeZoomOnly() == enabled) {
+        return;
+    }
+    s.setValue("codeZoomOnly", enabled);
+    emit panelFontChanged();
 }
 
 Configuration::VisualNavbarLocation Configuration::getVisualNavbarLocation() const

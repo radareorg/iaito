@@ -192,6 +192,10 @@ HexdumpWidget::HexdumpWidget(MainWindow *main)
 
     // ui->histogram->setLayout(ui->tabHistogram->layout());
 
+    qhelpers::bindFont(ui->structureTree);
+    qhelpers::bindFont(ui->structurePinsTree);
+    qhelpers::bindFont(ui->structureCommandOutput, false);
+    qhelpers::bindFont(ui->formatOutput, false);
     setupFonts();
 
     refreshDeferrer = createReplacingRefreshDeferrer<RVA>(false, [this](const RVA *offset) {
@@ -517,10 +521,6 @@ void HexdumpWidget::setupFonts()
     QFont font = Config()->getFont();
     ui->hexDisasTextEdit->setFont(font);
     ui->hexTextView->setMonospaceFont(font);
-    ui->formatOutput->setFont(font);
-    ui->structureTree->setFont(font);
-    ui->structurePinsTree->setFont(font);
-    ui->structureCommandOutput->setFont(font);
 }
 
 void HexdumpWidget::refreshSelectionInfo()

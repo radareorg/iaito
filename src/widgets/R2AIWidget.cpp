@@ -2,6 +2,7 @@
 #include "common/CommandProcess.h"
 #include "common/Configuration.h"
 #include "common/DeepLink.h"
+#include "common/Helpers.h"
 #include "common/Markdown.h"
 #include "common/R2AiConnection.h"
 #include "common/SvgIconEngine.h"
@@ -556,7 +557,7 @@ public:
         document()->setDocumentMargin(0);
         document()->setUndoRedoEnabled(false);
         document()->setDefaultFont(font());
-        TouchScrollController::enableTextZoom(this);
+        TouchScrollController::enableTextZoom(this, TouchScrollController::TextZoom::Panel);
         auto *textLayout = document()->documentLayout();
         connect(
             textLayout,
@@ -974,13 +975,13 @@ private:
             installMessageMenu(output, remove);
             layout->addWidget(output);
             const auto updateFont = [this]() {
-                output->setFont(Config()->getFont());
+                output->setFont(Config()->getPanelFont());
                 const int lines = qBound(1, output->blockCount(), 11);
                 output->setFixedHeight(lines * output->fontMetrics().lineSpacing() + 16);
             };
-            connect(Config(), &Configuration::fontsUpdated, output, updateFont);
+            connect(Config(), &Configuration::panelFontChanged, output, updateFont);
             updateFont();
-            TouchScrollController::enableTextZoom(output);
+            TouchScrollController::enableTextZoom(output, TouchScrollController::TextZoom::Panel);
         }
         if (output) {
             output->setVisible(expanded);
@@ -1020,8 +1021,8 @@ public:
         entries->setSpacing(12);
         entries->setAlignment(Qt::AlignVCenter);
         setWidget(content);
-        TouchScrollController::enableTextZoom(this);
-        connect(Config(), &Configuration::fontsUpdated, this, &Transcript::updateFont);
+        TouchScrollController::enableTextZoom(this, TouchScrollController::TextZoom::Panel);
+        connect(Config(), &Configuration::panelFontChanged, this, &Transcript::updateFont);
         connect(Config(), &Configuration::interfaceFontChanged, this, &Transcript::updateFont);
         updateFont();
         connect(&parser, &QFutureWatcherBase::finished, this, &Transcript::insertMarkdown);
@@ -1073,7 +1074,7 @@ private:
     void updateFont()
     {
         QFont scaled = Config()->getInterfaceFont();
-        const qreal factor = Config()->getZoomFactor();
+        const qreal factor = Config()->isCodeZoomOnly() ? 1.0 : Config()->getZoomFactor();
         if (scaled.pixelSize() > 0) {
             scaled.setPixelSize(qMax(1, qRound(scaled.pixelSize() * factor)));
         } else {
@@ -1690,7 +1691,7 @@ R2AIWidget::TaskView *R2AIWidget::createTaskTab(const QString &title, bool selec
     view->approvalLabel->setWordWrap(true);
     view->approvalDetails = new QPlainTextEdit(approvalFrame);
     view->approvalDetails->setReadOnly(true);
-    view->approvalDetails->setFont(Config()->getFont());
+    qhelpers::bindFont(view->approvalDetails, false);
 
     QHBoxLayout *approvalButtons = new QHBoxLayout();
     approvalButtons->addStretch();

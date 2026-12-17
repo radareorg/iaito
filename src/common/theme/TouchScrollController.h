@@ -59,7 +59,8 @@ public:
 
     // Memory and graph views scroll logical addresses instead of pixel scrollbars.
     static TouchScrollAdapter *pixelScrollAdapter(QAbstractScrollArea *area);
-    static void enableTextZoom(QAbstractScrollArea *area);
+    enum class TextZoom { Code, Panel };
+    static void enableTextZoom(QAbstractScrollArea *area, TextZoom scope = TextZoom::Code);
     static void scrollBy(QAbstractScrollArea *area, const QPointF &delta);
 
 protected:

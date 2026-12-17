@@ -170,7 +170,7 @@ AppearanceOptionsWidget::AppearanceOptionsWidget(SettingsDialog *dialog)
 
     connect(
         Config(),
-        &Configuration::fontsUpdated,
+        &Configuration::panelFontChanged,
         this,
         &AppearanceOptionsWidget::updateFontFromConfig);
     connect(
@@ -206,6 +206,8 @@ AppearanceOptionsWidget::AppearanceOptionsWidget(SettingsDialog *dialog)
         static_cast<void (QSpinBox::*)(int)>(&QSpinBox::valueChanged),
         this,
         &AppearanceOptionsWidget::onFontZoomBoxValueChanged);
+    connect(
+        ui->codeZoomOnlyCheckBox, &QCheckBox::toggled, Config(), &Configuration::setCodeZoomOnly);
 
     connect(
         ui->fontFamilyComboBox,
@@ -255,6 +257,7 @@ void AppearanceOptionsWidget::updateFontFromConfig()
 
     QSignalBlocker familyBlocker(ui->fontFamilyComboBox);
     QSignalBlocker sizeBlocker(ui->fontSizeSpinBox);
+    qhelpers::setCheckedWithoutSignals(ui->codeZoomOnlyCheckBox, Config()->isCodeZoomOnly());
 
     int matchIndex = -1;
     for (int i = 0; i < ui->fontFamilyComboBox->count(); ++i) {

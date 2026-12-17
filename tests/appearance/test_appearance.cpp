@@ -14,9 +14,12 @@
 #include "dialogs/settings/AsmOptionsWidget.h"
 #include "dialogs/settings/SettingsDialog.h"
 #include "widgets/AddressScrollBar.h"
+#include "widgets/ConsoleWidget.h"
 #include "widgets/DecompilerWidget.h"
 #include "widgets/DisassemblerGraphView.h"
 #include "widgets/DisassemblyWidget.h"
+#include "widgets/FunctionsWidget.h"
+#include "widgets/HexdumpWidget.h"
 #include "widgets/ZoomWidget.h"
 
 #include <cmath>
@@ -53,6 +56,7 @@
 #include <QTextLayout>
 #include <QToolButton>
 #include <QToolTip>
+#include <QTreeView>
 #include <QWheelEvent>
 
 class ZoomEventProbe : public ZoomView
@@ -144,6 +148,7 @@ private slots:
     void init()
     {
         QSettings saved;
+        saved.remove("codeZoomOnly");
         for (const QString &key : saved.allKeys()) {
             if (key.startsWith("interfaceFontSize.")) {
                 saved.remove(key);
@@ -156,6 +161,7 @@ private slots:
 
     void themePreservesCodeFont()
     {
+        Config()->setCodeZoomOnly(false);
         QPlainTextEdit code;
         qhelpers::bindFont(&code, false);
         QFont selected("Inconsolata", 16);
@@ -190,8 +196,8 @@ private slots:
             QCOMPARE(Config()->getBaseFont().family(), QString("Inconsolata"));
             QCOMPARE(code.font().pointSizeF(), expected.pointSizeF());
             QCOMPARE(code.font().pixelSize(), expected.pixelSize());
-            QCOMPARE(listing.font().pointSizeF(), expected.pointSizeF());
-            QCOMPARE(listing.font().pixelSize(), expected.pixelSize());
+            QCOMPARE(listing.font().pointSizeF(), interfaceFont.pointSizeF());
+            QCOMPARE(listing.font().pixelSize(), interfaceFont.pixelSize());
         }
     }
 
@@ -237,7 +243,70 @@ private slots:
         QCOMPARE(Config()->getZoomFactor(), 1.0);
         QCOMPARE(Config()->getBaseFont().pointSizeF(), 9.0);
         QCOMPARE(qApp->font().pixelSize(), 10);
-        QCOMPARE(Config()->getSmallFont(), Config()->getFont());
+        QCOMPARE(Config()->getSmallFont().pixelSize(), 10);
+    }
+
+    void codeZoomScope()
+    {
+        Config()->setInterfaceFontSize(16);
+        MainWindow main;
+        main.finalizeOpen();
+        QTRY_VERIFY(main.isUiReady());
+        auto *disasm = main.findChild<DisassemblyWidget *>();
+        auto *decompiler = main.findChild<DecompilerWidget *>();
+        auto *hex = main.findChild<HexdumpWidget *>();
+        auto *functions = main.findChild<FunctionsWidget *>();
+        auto *console = main.findChild<ConsoleWidget *>();
+        QVERIFY(disasm && decompiler && hex && functions && console);
+        auto *listing = functions->findChild<QTreeView *>("treeView");
+        auto *strings = main.findChild<QTreeView *>("stringsTreeView");
+        auto *structures = hex->findChild<QTreeView *>("structureTree");
+        auto *output = console->findChild<QPlainTextEdit *>("outputTextEdit");
+        auto *bytes = hex->findChild<HexWidget *>();
+        auto *source = decompiler->findChild<QPlainTextEdit *>("textEdit");
+        QVERIFY(listing && strings && structures && output && bytes && source);
+        auto *zoomIn = main.findChild<QAction *>("actionZoomIn");
+        auto *zoomOut = main.findChild<QAction *>("actionZoomOut");
+        auto *reset = main.findChild<QAction *>("actionZoomReset");
+        QVERIFY(zoomIn && zoomOut && reset);
+        AppearanceOptionsWidget appearance(nullptr);
+        auto *scope = appearance.findChild<QCheckBox *>("codeZoomOnlyCheckBox");
+        QVERIFY(scope && scope->isChecked());
+        QSignalSpy lists(Config(), &Configuration::listFontChanged);
+        QSignalSpy panels(Config(), &Configuration::panelFontChanged);
+        zoomIn->trigger();
+        QCOMPARE(Config()->getZoomFactor(), 1.1);
+        for (auto *view : QList<QWidget *>{disasm->getTextWidget(), bytes, source}) {
+            QCOMPARE(view->font().pointSizeF(), 14.3);
+        }
+        for (auto *view : {listing, strings, structures}) {
+            QCOMPARE(view->font().pointSize(), 16);
+            QCOMPARE(view->font().family(), Config()->getBaseFont().family());
+        }
+        QCOMPARE(output->font().pointSize(), 13);
+        QCOMPARE(lists.count(), 0);
+        QCOMPARE(panels.count(), 0);
+
+        scope->click();
+        QVERIFY(!QSettings().value("codeZoomOnly", true).toBool());
+        QCOMPARE(listing->font().pointSizeF(), 14.3);
+        QCOMPARE(output->font().pointSizeF(), 14.3);
+        zoomOut->trigger();
+        QCOMPARE(listing->font().pointSizeF(), 13.0);
+        zoomOut->trigger();
+        QCOMPARE(listing->font().pointSizeF(), 11.7);
+        scope->click();
+        QCOMPARE(listing->font().pointSize(), 16);
+        QCOMPARE(bytes->font().pointSizeF(), 11.7);
+        selectTheme("Classic");
+        QCOMPARE(listing->font().pixelSize(), 10);
+        Config()->setInterfaceFontSize(15);
+        QCoreApplication::processEvents();
+        QCOMPARE(listing->font().pixelSize(), 15);
+        QCOMPARE(source->font().pointSizeF(), 11.7);
+        reset->trigger();
+        QCOMPARE(listing->font().pixelSize(), 15);
+        QCOMPARE(source->font().pointSizeF(), 13.0);
     }
 
     void interfaceFontControls()

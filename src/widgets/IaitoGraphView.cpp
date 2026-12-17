@@ -30,7 +30,7 @@ IaitoGraphView::IaitoGraphView(QWidget *parent)
 {
     connect(Core(), &IaitoCore::graphOptionsChanged, this, &IaitoGraphView::refreshView);
     connect(Config(), &Configuration::colorsUpdated, this, &IaitoGraphView::colorsUpdatedSlot);
-    connect(Config(), &Configuration::fontsUpdated, this, &IaitoGraphView::fontsUpdatedSlot);
+    connect(Config(), &Configuration::panelFontChanged, this, &IaitoGraphView::fontsUpdatedSlot);
 
     initFont();
     updateColors();
@@ -119,7 +119,7 @@ QPoint IaitoGraphView::getTextOffset(int line) const
 
 void IaitoGraphView::initFont()
 {
-    setFont(Config()->getFont());
+    setFont(Config()->getPanelFont());
     QFontMetricsF metrics(font());
     baseline = int(metrics.ascent());
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)

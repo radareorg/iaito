@@ -32,7 +32,7 @@ RegistersWidget::RegistersWidget(MainWindow *main)
 
     connect(Core(), &IaitoCore::refreshAll, this, &RegistersWidget::updateContents);
     connect(Core(), &IaitoCore::registersChanged, this, &RegistersWidget::updateContents);
-    connect(Config(), &Configuration::fontsUpdated, this, [this]() {
+    connect(Config(), &Configuration::listFontChanged, this, [this]() {
         QFont font = Config()->getSmallFont();
         for (int i = 0; i < registerLayout->count(); i++) {
             QWidget *w = registerLayout->itemAt(i)->widget();

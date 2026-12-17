@@ -130,11 +130,10 @@ public:
      */
     const QFont getFont() const;
 
-    /**
-     * @brief Gets the configured font for list/tree views.
-     * @return the configured font, adjusted by zoom level
-     * unless zoomed is false
-     */
+    // Code outside the disassembly, hex and decompiler views.
+    QFont getPanelFont() const;
+    // Lists keep the code typeface at the interface size in code-only zoom mode.
+    // Passing false explicitly requests the unscaled base font.
     const QFont getSmallFont(bool zoomed = true) const;
     void setFont(const QFont &font);
     void resetFont();
@@ -144,6 +143,8 @@ public:
     bool hasCustomInterfaceFontSize() const;
     qreal getZoomFactor() const;
     void setZoomFactor(qreal zoom);
+    bool isCodeZoomOnly() const;
+    void setCodeZoomOnly(bool enabled);
     VisualNavbarLocation getVisualNavbarLocation() const;
     void setVisualNavbarLocation(VisualNavbarLocation location);
     int getVisualNavbarThickness() const;
@@ -319,6 +320,8 @@ public slots:
     void refreshFont();
 signals:
     void fontsUpdated();
+    void panelFontChanged();
+    void listFontChanged();
     void interfaceFontChanged();
     void colorsUpdated();
     /**

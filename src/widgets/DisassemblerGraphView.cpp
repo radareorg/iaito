@@ -789,7 +789,7 @@ void DisassemblerGraphView::drawBlock(QPainter &p, GraphView::GraphBlock &block,
 
     p.setPen(graphNodeColor);
     p.setBrush(disassemblyBackgroundColor);
-    p.setFont(Config()->getFont());
+    p.setFont(font());
     p.drawRect(blockRect);
 
     breakpoints = Core()->getBreakpointsAddresses();
@@ -883,7 +883,7 @@ void DisassemblerGraphView::drawBlock(QPainter &p, GraphView::GraphBlock &block,
                          / 1000;
         const QColor titleTextColor = (luma > 128) ? QColor(Qt::black) : QColor(Qt::white);
         const QString titleText = db.header_text.ToQString();
-        QFont titleFont = Config()->getFont();
+        QFont titleFont = font();
         titleFont.setBold(true);
         p.setPen(titleTextColor);
         p.setFont(titleFont);
@@ -892,7 +892,7 @@ void DisassemblerGraphView::drawBlock(QPainter &p, GraphView::GraphBlock &block,
                 block.x + charWidth, block.y + titleBorder, block.width - 2 * charWidth, charHeight),
             Qt::AlignVCenter | Qt::AlignLeft,
             titleText);
-        p.setFont(Config()->getFont());
+        p.setFont(font());
     }
 
     const int firstInstructionY = block.y + getInstructionOffset(db, 0).y();
