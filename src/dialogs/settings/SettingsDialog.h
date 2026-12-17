@@ -21,8 +21,17 @@ class SettingsDialog : public QDialog
 
 public:
     enum class Section {
-        Appearance, Disassembly, Analysis, Metadata, Graph, Debug, Plugins, Scripts,
-        Shortcuts, Webserver, Samples
+        Appearance,
+        Disassembly,
+        Analysis,
+        Metadata,
+        Graph,
+        Debug,
+        Plugins,
+        Scripts,
+        Shortcuts,
+        Webserver,
+        Samples
     };
 
     explicit SettingsDialog(QWidget *parent = nullptr);

@@ -5,8 +5,8 @@
 #ifndef IAITOCORE_H
 #define IAITOCORE_H
 
-#include "common/Radare2Compat.h"
 #include "IaitoTypes.h"
+#include "common/Radare2Compat.h"
 
 // Workaround for compile errors on Windows
 #ifdef Q_OS_WIN

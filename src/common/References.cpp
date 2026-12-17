@@ -22,8 +22,8 @@ RVA References::targetForToken(RVA offset, const QString &token, const QList<Xre
             continue;
         }
         const QString name = normalizedActionToken(ref.to_str);
-        if (key == RAddressString(ref.to) || key == QString::number(ref.to, 16)
-            || key == name || name.startsWith(key + QLatin1Char(' '))) {
+        if (key == RAddressString(ref.to) || key == QString::number(ref.to, 16) || key == name
+            || name.startsWith(key + QLatin1Char(' '))) {
             return ref.to;
         }
         if (firstCall == RVA_INVALID && ref.type.contains("call", Qt::CaseInsensitive)) {

@@ -3,11 +3,11 @@
 
 #include "core/IaitoTypes.h"
 #include <QColor>
+#include <QFont>
 #include <QHash>
 #include <QLocale>
 #include <QPalette>
 #include <QPoint>
-#include <QFont>
 #include <QSettings>
 
 #define Config() (Configuration::instance())

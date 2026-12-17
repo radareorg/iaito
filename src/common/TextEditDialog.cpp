@@ -1,5 +1,5 @@
-#include "common/Radare2Compat.h"
 #include "common/TextEditDialog.h"
+#include "common/Radare2Compat.h"
 
 TextEditDialog::~TextEditDialog() {}
 

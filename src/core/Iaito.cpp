@@ -22,11 +22,11 @@
 #include "common/Configuration.h"
 #include "common/Json.h"
 #include "common/R2Shims.h"
-#include "dialogs/R2TaskDialog.h"
 #include "common/R2Task.h"
 #include "common/TempConfig.h"
 #include "common/TypeLayout.h"
 #include "core/Iaito.h"
+#include "dialogs/R2TaskDialog.h"
 #include "plugins/PluginManager.h"
 
 #include "common/Radare2Compat.h"
@@ -1374,8 +1374,9 @@ QList<IaitoCore::CommandAnnotation> IaitoCore::getCommandAnnotations()
         const auto *item = static_cast<RAnalMetaItem *>(data);
         if (item->type == R_META_TYPE_RUN && item->str && (!space || item->space == space)) {
             const auto *node = r_interval_tree_iter_get(&it);
-            result.append(CommandAnnotation{
-                node->start, node->end - node->start + 1, QString::fromUtf8(item->str)});
+            result.append(
+                CommandAnnotation{
+                    node->start, node->end - node->start + 1, QString::fromUtf8(item->str)});
         }
     }
     return result;
@@ -5454,10 +5455,11 @@ bool IaitoCore::saveProject(const QString &name)
         }
         QJsonArray commands;
         for (const auto &pin : getCommandAnnotations()) {
-            commands.append(QJsonObject{
-                {"address", QString::number(pin.address, 16)},
-                {"size", QString::number(pin.size, 16)},
-                {"command", pin.command}});
+            commands.append(
+                QJsonObject{
+                    {"address", QString::number(pin.address, 16)},
+                    {"size", QString::number(pin.size, 16)},
+                    {"command", pin.command}});
         }
         QSaveFile file(memoryPinsProjectPath(getConfig("dir.projects"), name.trimmed()));
         const QByteArray data

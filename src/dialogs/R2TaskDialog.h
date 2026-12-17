@@ -7,8 +7,8 @@
 #include <QElapsedTimer>
 #include <QTimer>
 
-#include <QSharedPointer>
 #include "core/IaitoTypes.h"
+#include <QSharedPointer>
 
 class R2Task;
 namespace Ui {

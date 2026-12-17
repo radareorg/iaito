@@ -67,8 +67,7 @@ void CustomCommandWidget::runCommand()
 
 void CustomCommandWidget::setWrap(bool wrap)
 {
-    ui->outputTextEdit->setLineWrapMode(
-        wrap ? QPlainTextEdit::WidgetWidth : QPlainTextEdit::NoWrap);
+    ui->outputTextEdit->setLineWrapMode(wrap ? QPlainTextEdit::WidgetWidth : QPlainTextEdit::NoWrap);
 }
 
 int CustomCommandWidget::intervalMs() const

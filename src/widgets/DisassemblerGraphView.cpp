@@ -1,4 +1,3 @@
-#include "common/References.h"
 #include "DisassemblerGraphView.h"
 #include "common/BasicBlockHighlighter.h"
 #include "common/BasicInstructionHighlighter.h"
@@ -7,6 +6,7 @@
 #include "common/Helpers.h"
 #include "common/IaitoSeekable.h"
 #include "common/PreviewTooltip.h"
+#include "common/References.h"
 #include "common/ShortcutManager.h"
 #include "common/SyntaxHighlighter.h"
 #include "common/TempConfig.h"

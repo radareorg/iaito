@@ -1,7 +1,7 @@
 #pragma once
 
-#include "common/FunctionNameCache.h"
 #include "common/AddressableItemModel.h"
+#include "common/FunctionNameCache.h"
 #include "core/IaitoDescriptions.h"
 
 class ReferenceModel : public AddressableItemModel<QAbstractTableModel>
