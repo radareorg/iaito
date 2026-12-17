@@ -5,6 +5,7 @@
 #include "dialogs/settings/SettingsDialog.h"
 #include "widgets/AddressScrollBar.h"
 #include "widgets/DataAnalysisView.h"
+#include "widgets/DecompilerTextEdit.h"
 #include "widgets/DecompilerWidget.h"
 #include "widgets/DisassemblyWidget.h"
 #include "widgets/GraphView.h"
@@ -127,6 +128,16 @@ class TabletThemeTests : public QObject
         QTest::touchEvent(viewport, device)
             .release(0, center + pan - QPoint(radius, 0), viewport)
             .release(1, center + pan + QPoint(radius, 0), viewport);
+    }
+
+    static QWidget *prepareGutter(IaitoDockWidget *dock)
+    {
+        if (auto *edit = dock->findChild<DecompilerTextEdit *>()) {
+            const QString code = QString(300, 'x');
+            edit->setDecompiledCode(code, code, false, {QStringLiteral("0x00001000")});
+            return edit->findChild<QWidget *>("decompilerFoldArea");
+        }
+        return dock->findChild<DisassemblyLeftPanel *>();
     }
 
 private slots:
@@ -615,6 +626,7 @@ private slots:
     void pinchTextViews()
     {
         Core()->cmd("o+ malloc://4096");
+        Config()->setConfig("asm.lines", true);
         Config()->setDecompilerAutoRefreshEnabled(false);
         MainWindow main;
         main.finalizeOpen();
@@ -646,6 +658,27 @@ private slots:
             pinch(area->viewport(), 0.5);
             QTRY_VERIFY(Config()->getZoomFactor() < enlarged);
             QCOMPARE(QScroller::scroller(area->viewport())->state(), QScroller::Inactive);
+            if (dock == hex) {
+                continue;
+            }
+            Config()->setZoomFactor(1.0);
+            QWidget *gutter = prepareGutter(dock);
+            QVERIFY(gutter && gutter->isVisible());
+            // Spread vertically so both fingers stay inside the narrow column.
+            const QPoint center = gutter->rect().center();
+            const QPoint radius(0, 30);
+            QTest::touchEvent(gutter, device).press(0, center - radius, gutter);
+            QTest::touchEvent(gutter, device)
+                .move(0, center - radius, gutter)
+                .press(1, center + radius, gutter);
+            QTest::touchEvent(gutter, device)
+                .move(0, center - radius * 2, gutter)
+                .move(1, center + radius * 2, gutter);
+            QTest::touchEvent(gutter, device)
+                .release(0, center - radius * 2, gutter)
+                .release(1, center + radius * 2, gutter);
+            QCOMPARE(Config()->getZoomFactor(), 2.0);
+            QCOMPARE(strings->font(), listFont);
         }
         Config()->setZoomFactor(1.0);
     }
@@ -666,6 +699,7 @@ private slots:
         QFETCH(bool, native);
         selectTheme(theme);
         Core()->cmd("o+ malloc://4096");
+        Config()->setConfig("asm.lines", true);
         Config()->setDecompilerAutoRefreshEnabled(false);
         MainWindow main;
         main.finalizeOpen();
@@ -674,19 +708,10 @@ private slots:
         main.resize(1024, 768);
         auto *disasm = main.findChild<DisassemblyWidget *>();
         auto *hex = main.findChild<HexdumpWidget *>();
-        QVERIFY(disasm && hex);
-        for (auto *dock : QList<IaitoDockWidget *>{disasm, hex}) {
-            dock->raiseMemoryWidget();
-            QCoreApplication::processEvents();
-            auto *area = dock == hex
-                             ? static_cast<QAbstractScrollArea *>(hex->findChild<HexWidget *>())
-                             : static_cast<QAbstractScrollArea *>(
-                                   dock->findChild<QPlainTextEdit *>());
-            QVERIFY(area);
-            QTRY_VERIFY(area->viewport()->isVisible());
-            // Desktop zoom must work without a style-owned touchscreen scroller.
-            delete area->viewport()->findChild<TouchScrollController *>();
-            QWidget *viewport = area->viewport();
+        auto *decompiler = main.findChild<DecompilerWidget *>();
+        QVERIFY(disasm && hex && decompiler);
+        auto checkZoom = [&](QAbstractScrollArea *area, QWidget *viewport) {
+            QVERIFY(viewport && viewport->isVisible());
             const QPointF center = viewport->rect().center();
             const QPointF global = viewport->mapToGlobal(center.toPoint());
             QPinchGesture gesture;
@@ -737,9 +762,13 @@ private slots:
                 nativeGesture(Qt::BeginNativeGesture, 0);
             }
             const int lineHeight = area->fontMetrics().lineSpacing();
+            area->horizontalScrollBar()->setValue(0);
             zoom(1.2);
             QVERIFY(qAbs(Config()->getZoomFactor() - 1.2) < 0.001);
             QVERIFY(area->fontMetrics().lineSpacing() > lineHeight);
+            if (viewport != area->viewport()) {
+                QCOMPARE(area->horizontalScrollBar()->value(), 0);
+            }
             zoom(1.2);
             QVERIFY(qAbs(Config()->getZoomFactor() - 1.44) < 0.001);
             zoom(0.5);
@@ -752,6 +781,23 @@ private slots:
             QCOMPARE(Config()->getZoomFactor(), 0.3);
             if (native) {
                 nativeGesture(Qt::EndNativeGesture, 0);
+            }
+        };
+        for (auto *dock : QList<IaitoDockWidget *>{disasm, hex, decompiler}) {
+            dock->raiseMemoryWidget();
+            QCoreApplication::processEvents();
+            auto *area = dock == hex
+                             ? static_cast<QAbstractScrollArea *>(hex->findChild<HexWidget *>())
+                             : static_cast<QAbstractScrollArea *>(
+                                   dock->findChild<QPlainTextEdit *>());
+            QVERIFY(area);
+            QTRY_VERIFY(area->viewport()->isVisible());
+            // Desktop zoom must work without a style-owned touchscreen scroller.
+            delete area->viewport()->findChild<TouchScrollController *>();
+            checkZoom(area, area->viewport());
+            Config()->setZoomFactor(1.0);
+            if (dock != hex) {
+                checkZoom(area, prepareGutter(dock));
             }
         }
         Config()->setZoomFactor(1.0);
