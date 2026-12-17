@@ -310,7 +310,8 @@ DisassemblyWidget::DisassemblyWidget(MainWindow *main)
     updateMaxLines();
 
     mDisasTextEdit->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    TouchScrollController::enableTextZoom(mDisasTextEdit);
+    TouchScrollController::enableTextZoom(
+        mDisasTextEdit, TouchScrollController::TextZoom::Code, leftPanel);
     connect(
         TouchScrollController::pixelScrollAdapter(mDisasTextEdit),
         &TouchScrollAdapter::scrollRequested,

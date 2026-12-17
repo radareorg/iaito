@@ -361,7 +361,8 @@ TouchScrollController::TouchScrollController(QAbstractScrollArea *area, QWidget 
         &TouchTransformController::transformed,
         this,
         [this](qreal, const QPointF &previous, const QPointF &center) {
-            if (!textZoomEnabled() && !this->area->property("iaitoCustomTouchTransform").toBool()) {
+            if (this->area && !this->area->property("iaitoTextZoom").toBool()
+                && !this->area->property("iaitoCustomTouchTransform").toBool()) {
                 scrollBy(this->area, center - previous);
             }
         });
@@ -397,24 +398,29 @@ TouchScrollController::~TouchScrollController()
     }
 }
 
-bool TouchScrollController::textZoomEnabled() const
-{
-    return area && viewport == area->viewport() && area->property("iaitoTextZoom").toBool();
-}
-
 TouchScrollAdapter *TouchScrollController::pixelScrollAdapter(QAbstractScrollArea *area)
 {
     auto *adapter = area->findChild<TouchScrollAdapter *>(QString(), Qt::FindDirectChildrenOnly);
     return adapter ? adapter : new TouchScrollAdapter(area);
 }
 
-void TouchScrollController::enableTextZoom(QAbstractScrollArea *area, TextZoom scope)
+void TouchScrollController::enableTextZoom(
+    QAbstractScrollArea *area, TextZoom scope, QWidget *gutter)
 {
     if (area->property("iaitoTextZoom").toBool()) {
         return;
     }
     area->setProperty("iaitoTextZoom", true);
-    auto *transform = TouchTransformController::install(area->viewport());
+    installTextZoom(area, area->viewport(), scope);
+    if (gutter) {
+        installTextZoom(area, gutter, scope);
+    }
+}
+
+void TouchScrollController::installTextZoom(
+    QAbstractScrollArea *area, QWidget *target, TextZoom scope)
+{
+    auto *transform = TouchTransformController::install(target);
     transform->enablePinchZoom();
     connect(transform, &TouchTransformController::started, area, [area]() {
         area->setProperty("iaitoTouchScrollRemainder", QPointF());
@@ -423,7 +429,8 @@ void TouchScrollController::enableTextZoom(QAbstractScrollArea *area, TextZoom s
         transform,
         &TouchTransformController::transformed,
         area,
-        [area, scope](qreal scale, const QPointF &previous, const QPointF &center) {
+        [area, scope, gutter = target != area->viewport()](
+            qreal scale, const QPointF &previous, const QPointF &center) {
             if (scope == TextZoom::Panel && Config()->isCodeZoomOnly()) {
                 scrollBy(area, center - previous);
                 return;
@@ -441,8 +448,10 @@ void TouchScrollController::enableTextZoom(QAbstractScrollArea *area, TextZoom s
                                         / oldLineHeight;
             const qreal horizontalRatio = qreal(qMax(1, area->fontMetrics().horizontalAdvance('M')))
                                           / oldCharacterWidth;
-            const QPointF delta
-                = center - QPointF(previous.x() * horizontalRatio, previous.y() * verticalRatio);
+            // Gutters share the listing's rows but stay fixed when the text scrolls sideways.
+            const QPointF delta(
+                center.x() - previous.x() * (gutter ? 1 : horizontalRatio),
+                center.y() - previous.y() * verticalRatio);
             if (area->findChild<TouchScrollAdapter *>(QString(), Qt::FindDirectChildrenOnly)) {
                 scrollBy(area, delta);
             } else {

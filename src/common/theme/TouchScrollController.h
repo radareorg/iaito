@@ -60,7 +60,8 @@ public:
     // Memory and graph views scroll logical addresses instead of pixel scrollbars.
     static TouchScrollAdapter *pixelScrollAdapter(QAbstractScrollArea *area);
     enum class TextZoom { Code, Panel };
-    static void enableTextZoom(QAbstractScrollArea *area, TextZoom scope = TextZoom::Code);
+    static void enableTextZoom(
+        QAbstractScrollArea *area, TextZoom scope = TextZoom::Code, QWidget *gutter = nullptr);
     static void scrollBy(QAbstractScrollArea *area, const QPointF &delta);
 
 protected:
@@ -87,7 +88,7 @@ private:
     QPoint lastScrollPosition;
     QPoint pressGlobalPosition;
 
-    bool textZoomEnabled() const;
+    static void installTextZoom(QAbstractScrollArea *area, QWidget *target, TextZoom scope);
     void cancelMousePress();
     bool sendMouseEvent(QEvent::Type type, const QPoint &globalPosition);
     void showContextMenu(const QPoint &globalPosition);
