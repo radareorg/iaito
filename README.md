@@ -29,6 +29,11 @@ You can also use `Ctrl++` and `Ctrl+-` (`Cmd++` and `Cmd+-` on macOS). Lists fol
 turn off **Settings → Appearance → Zoom code views only**. Pinching a graph zooms it
 independently.
 
+To keep 16 bytes per row while zooming, right-click the hexdump and select
+**View Options → Bytes per Row → 16**. To lock the current width, uncheck
+**View Options → Dynamic Columns**. Turn it back on to fit rows to the panel.
+Saved layouts remember this choice for each hexdump.
+
 Get help, updates, meet the community or discuss about development in these channels:
 
 - **Discord:** [https://radare.org/discord](https://radare.org/discord)
