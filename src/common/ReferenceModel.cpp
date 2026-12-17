@@ -78,7 +78,7 @@ QVariant ReferenceModel::data(const QModelIndex &index, int role) const
     case To:
         return ref.to_str;
     case Function:
-        return Core()->cmdFunctionAt(address(index));
+        return functionNames.name(address(index));
     case Code:
         return instruction(ref, incoming);
     case Comment:

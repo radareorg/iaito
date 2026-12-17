@@ -83,6 +83,25 @@ private slots:
         QCOMPARE(Core()->getConfig(key), original);
     }
 
+    void refreshFunctionNames()
+    {
+        const XrefDescription ref{10, "source", 0xabcdef, "destination", "CODE"};
+        ReferenceModel model(ReferenceModel::Direction::Outgoing);
+        model.setReferences({ref, ref});
+        const int column = model.column(ReferenceModel::Function);
+        QSignalSpy changes(&model, &QAbstractItemModel::dataChanged);
+        const auto initial = model.index(0, column).data();
+        QCOMPARE(model.index(1, column).data(), initial);
+        emit Core()->functionRenamed(ref.to, "updated");
+        QCOMPARE(changes.count(), 1);
+        emit Core()->flagsChanged();
+        QCOMPARE(changes.count(), 1);
+        model.index(0, column).data();
+        model.setReferences({ref});
+        emit Core()->flagsChanged();
+        QCOMPARE(changes.count(), 1);
+    }
+
     void referenceDirections()
     {
         const XrefDescription ref{10, "source", 20, "destination", "DATA"};

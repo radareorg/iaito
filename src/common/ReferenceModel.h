@@ -1,5 +1,6 @@
 #pragma once
 
+#include "common/FunctionNameCache.h"
 #include "common/AddressableItemModel.h"
 #include "core/IaitoDescriptions.h"
 
@@ -25,6 +26,7 @@ public:
 
 private:
     friend class ReferenceProxyModel;
+    FunctionNameCache functionNames{this};
     const bool incoming;
     const QList<Field> fields;
     QList<XrefDescription> refs;

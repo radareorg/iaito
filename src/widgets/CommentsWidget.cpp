@@ -128,7 +128,7 @@ QVariant CommentsModel::data(const QModelIndex &index, int role) const
             case CommentsModel::OffsetColumn:
                 return RAddressString(comment.offset);
             case CommentsModel::FunctionColumn:
-                return Core()->cmdFunctionAt(comment.offset);
+                return functionNames.name(comment.offset);
             case CommentsModel::CommentColumn:
                 return comment.name;
             default:
@@ -195,7 +195,8 @@ bool CommentsProxyModel::filterAcceptsRow(int row, const QModelIndex &parent) co
     QModelIndex index = sourceModel()->index(row, 0, parent);
     auto comment = index.data(CommentsModel::CommentDescriptionRole).value<CommentDescription>();
 
-    return comment.name.contains(FILTER_REGEX);
+    const auto function = index.sibling(row, CommentsModel::FunctionColumn);
+    return comment.name.contains(FILTER_REGEX) || function.data().toString().contains(FILTER_REGEX);
 }
 
 bool CommentsProxyModel::lessThan(const QModelIndex &left, const QModelIndex &right) const
@@ -220,8 +221,7 @@ bool CommentsProxyModel::lessThan(const QModelIndex &left, const QModelIndex &ri
     case CommentsModel::OffsetColumn:
         return leftComment.offset < rightComment.offset;
     case CommentsModel::FunctionColumn:
-        return Core()->cmdFunctionAt(leftComment.offset)
-               < Core()->cmdFunctionAt(rightComment.offset);
+        return left.data().toString() < right.data().toString();
     case CommentsModel::CommentColumn:
         return leftComment.name < rightComment.name;
     default:

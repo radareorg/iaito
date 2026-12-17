@@ -7,6 +7,7 @@
 
 #include "IaitoDockWidget.h"
 #include "IaitoTreeWidget.h"
+#include "common/FunctionNameCache.h"
 #include "common/AddressableItemModel.h"
 #include "core/Iaito.h"
 #include "widgets/ListDockWidget.h"
@@ -29,6 +30,7 @@ class CommentsModel : public AddressableItemModel<>
     friend CommentsWidget;
 
 private:
+    FunctionNameCache functionNames{this};
     QList<CommentDescription> *comments;
     QList<CommentGroup> *nestedComments;
     bool nested;

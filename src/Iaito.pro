@@ -313,6 +313,7 @@ SOURCES += \
     dialogs/MapFileDialog.cpp \
     common/CommandTask.cpp \
     common/ProgressIndicator.cpp \
+    common/FunctionNameCache.cpp \
     common/ReferenceModel.cpp \
     common/References.cpp \
     common/R2Task.cpp \
@@ -553,6 +554,7 @@ HEADERS  += \
     common/CommandTask.h \
     common/ProgressIndicator.h \
     plugins/IaitoPlugin.h \
+    common/FunctionNameCache.h \
     common/ReferenceModel.h \
     common/References.h \
     common/R2Task.h \
