@@ -405,15 +405,15 @@ TouchScrollAdapter *TouchScrollController::pixelScrollAdapter(QAbstractScrollAre
 }
 
 void TouchScrollController::enableTextZoom(
-    QAbstractScrollArea *area, TextZoom scope, QWidget *gutter)
+    QAbstractScrollArea *area, TextZoom zoomScope, QWidget *gutter)
 {
     if (area->property("iaitoTextZoom").toBool()) {
         return;
     }
     area->setProperty("iaitoTextZoom", true);
-    installTextZoom(area, area->viewport(), scope);
+    installTextZoom(area, area->viewport(), zoomScope);
     if (gutter) {
-        installTextZoom(area, gutter, scope);
+        installTextZoom(area, gutter, zoomScope);
     }
 }
 
@@ -425,12 +425,12 @@ void TouchScrollController::installTextZoom(
     connect(transform, &TouchTransformController::started, area, [area]() {
         area->setProperty("iaitoTouchScrollRemainder", QPointF());
     });
+    const bool isGutter = target != area->viewport();
     connect(
         transform,
         &TouchTransformController::transformed,
         area,
-        [area, scope, gutter = target != area->viewport()](
-            qreal scale, const QPointF &previous, const QPointF &center) {
+        [area, scope, isGutter](qreal scale, const QPointF &previous, const QPointF &center) {
             if (scope == TextZoom::Panel && Config()->isCodeZoomOnly()) {
                 scrollBy(area, center - previous);
                 return;
@@ -450,7 +450,7 @@ void TouchScrollController::installTextZoom(
                                           / oldCharacterWidth;
             // Gutters share the listing's rows but stay fixed when the text scrolls sideways.
             const QPointF delta(
-                center.x() - previous.x() * (gutter ? 1 : horizontalRatio),
+                center.x() - previous.x() * (isGutter ? 1 : horizontalRatio),
                 center.y() - previous.y() * verticalRatio);
             if (area->findChild<TouchScrollAdapter *>(QString(), Qt::FindDirectChildrenOnly)) {
                 scrollBy(area, delta);

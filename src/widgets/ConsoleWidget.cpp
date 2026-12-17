@@ -85,8 +85,8 @@ ConsoleWidget::ConsoleWidget(MainWindow *main)
     , historyDownShortcut(nullptr)
 {
     ui->setupUi(this);
-    TouchScrollController::enableTextZoom(
-        ui->outputTextEdit, TouchScrollController::TextZoom::Panel);
+    auto *output = ui->outputTextEdit;
+    TouchScrollController::enableTextZoom(output, TouchScrollController::TextZoom::Panel);
 
     // Adjust console lineedit
     ui->r2InputLineEdit->setTextMargins(10, 0, 0, 0);
@@ -94,10 +94,8 @@ ConsoleWidget::ConsoleWidget(MainWindow *main)
 
     setupFont();
 
-    // Adjust text margins of consoleOutputTextEdit
-    QTextDocument *console_docu = ui->outputTextEdit->document();
-    console_docu->setDocumentMargin(10);
-    ui->outputTextEdit->setMaximumBlockCount(5000);
+    output->document()->setDocumentMargin(10);
+    output->setMaximumBlockCount(5000);
 
     QAction *toggleConsole = toggleViewAction();
     ShortcutMgr()->bindAction("console.toggle", toggleConsole);

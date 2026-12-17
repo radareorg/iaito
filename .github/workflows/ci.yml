@@ -77,9 +77,13 @@ jobs:
     - name: apt dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y libgraphviz-dev mesa-common-dev ninja-build meson libqt5svg5-dev qttools5-dev qttools5-dev-tools qtbase5-dev qtchooser qt5-qmake qtbase5-dev-tools
+        sudo apt-get install -y libgraphviz-dev mesa-common-dev ninja-build meson \
+          libzip-dev zlib1g-dev libqt5svg5-dev qttools5-dev qttools5-dev-tools \
+          qtbase5-dev qtchooser qt5-qmake qtbase5-dev-tools
     - name: install r2
-      run: git clone --depth=1 https://github.com/radareorg/radare2 r2git && CFLAGS=-O0 r2git/sys/install.sh
+      run: |
+        git clone --depth=1 https://github.com/radareorg/radare2 r2git
+        CFLAGS=-O0 r2git/sys/install.sh --with-syszip
     - name: build iaito
       run: |
         ./configure --prefix=/usr
