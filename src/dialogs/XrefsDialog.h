@@ -29,8 +29,6 @@ public:
         int section, Qt::Orientation orientation, int role = Qt::DisplayRole) const override;
 
     RVA address(const QModelIndex &index) const override;
-
-    static QString xrefTypeString(const QString &type);
 };
 
 class MainWindow;

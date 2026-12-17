@@ -1,3 +1,4 @@
+#include "common/ReferenceModel.h"
 #include "XrefsDialog.h"
 #include "ui_XrefsDialog.h"
 
@@ -202,20 +203,6 @@ void XrefsDialog::fillRefsForVariable(QString nameOfVariable, RVA offset)
     }
 }
 
-QString XrefModel::xrefTypeString(const QString &type)
-{
-    if (type == "CODE") {
-        return QStringLiteral("Code");
-    } else if (type == "CALL") {
-        return QStringLiteral("Call");
-    } else if (type == "DATA") {
-        return QStringLiteral("Data");
-    } else if (type == "STRING") {
-        return QStringLiteral("String");
-    }
-    return type;
-}
-
 XrefModel::XrefModel(QObject *parent)
     : AddressableItemModel(parent)
 {}
@@ -262,13 +249,9 @@ QVariant XrefModel::data(const QModelIndex &index, int role) const
         case OFFSET:
             return to ? xref.from_str : xref.to_str;
         case TYPE:
-            return xrefTypeString(xref.type);
+            return ReferenceModel::typeLabel(xref.type);
         case CODE:
-            if (to || xref.type != "DATA") {
-                return Core()->disassembleSingleInstruction(xref.from);
-            } else {
-                return QString();
-            }
+            return ReferenceModel::instruction(xref, to);
         case COMMENT:
             return to ? Core()->getCommentAt(xref.from) : Core()->getCommentAt(xref.to);
         }

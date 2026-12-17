@@ -1,4 +1,5 @@
 #include "common/NameListModel.h"
+#include "common/ReferenceModel.h"
 #include "common/TempConfig.h"
 #include "core/Iaito.h"
 #include "widgets/ClassesWidget.h"
@@ -80,6 +81,24 @@ private slots:
             QCOMPARE(Core()->getConfig(key), QStringLiteral("true"));
         }
         QCOMPARE(Core()->getConfig(key), original);
+    }
+
+    void referenceDirections()
+    {
+        const XrefDescription ref{10, "source", 20, "destination", "DATA"};
+        ReferenceModel incoming(ReferenceModel::Direction::Incoming);
+        ReferenceModel outgoing(ReferenceModel::Direction::Outgoing);
+        incoming.setReferences({ref});
+        outgoing.setReferences({ref});
+        QCOMPARE(incoming.address(incoming.index(0, 0)), RVA(10));
+        QCOMPARE(outgoing.address(outgoing.index(0, 0)), RVA(20));
+        QCOMPARE(incoming.column(ReferenceModel::To), -1);
+        QCOMPARE(outgoing.index(0, outgoing.column(ReferenceModel::To)).data().toString(),
+                 QStringLiteral("destination"));
+        const QModelIndex code = outgoing.index(0, outgoing.column(ReferenceModel::Code));
+        QVERIFY(code.data().toString().isEmpty());
+        QCOMPARE(ReferenceModel::typeLabel("CALL"), QStringLiteral("Call"));
+        QCOMPARE(ReferenceModel::typeLabel("OTHER"), QStringLiteral("OTHER"));
     }
 
     void importOrder()
