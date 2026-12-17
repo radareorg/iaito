@@ -262,6 +262,30 @@ private slots:
         QCOMPARE(moved.first().first().toULongLong(), 0x1010ULL);
     }
 
+    void hexColumnLayout()
+    {
+        HexdumpWidget first(nullptr);
+        HexdumpWidget second(nullptr);
+        auto *source = first.findChild<HexWidget *>();
+        auto *target = second.findChild<HexWidget *>();
+        QVERIFY(source && target);
+        auto *dynamic = target->findChild<QAction *>("dynamicColumns");
+        QVERIFY(dynamic);
+        const auto automatic = first.serializeViewProprties();
+        source->setFixedLineSize(16);
+        const auto fixed = first.serializeViewProprties();
+        QVERIFY(dynamic->isChecked());
+        second.deserializeViewProperties(fixed);
+        QVERIFY(!dynamic->isChecked());
+        QCOMPARE(target->itemRowByteLen(), 16);
+        second.deserializeViewProperties(automatic);
+        QVERIFY(dynamic->isChecked());
+        QCOMPARE(source->getColumnMode(), HexWidget::ColumnMode::Fixed);
+        second.deserializeViewProperties(fixed);
+        second.deserializeViewProperties({{"fixedBytesPerRow", 0x7fffffff}});
+        QVERIFY(dynamic->isChecked());
+    }
+
     void hexdumpPanelOptions()
     {
         HexdumpWidget widget(nullptr);

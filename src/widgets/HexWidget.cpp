@@ -714,14 +714,15 @@ void HexWidget::updateCounts()
     updateAreasPosition();
 }
 
-void HexWidget::setFixedLineSize(int lineSize)
+bool HexWidget::setFixedLineSize(int lineSize)
 {
-    if (lineSize < 1 || lineSize < itemGroupByteLen() || lineSize % itemGroupByteLen()) {
-        updateCounts();
-        return;
+    if (lineSize < itemGroupByteLen() || lineSize > MAX_LINE_WIDTH_BYTES
+        || lineSize % itemGroupByteLen()) {
+        return false;
     }
     rowSizeBytes = lineSize;
     setColumnMode(ColumnMode::Fixed);
+    return true;
 }
 
 void HexWidget::setColumnMode(ColumnMode mode)

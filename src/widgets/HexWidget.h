@@ -305,11 +305,11 @@ public:
     void setItemGroupSize(int size);
     /**
      * @brief Sets line size in bytes.
-     * Changes column mode to fixed. Command can be rejected if current item
-     * format is bigger than requested size.
+     * Changes column mode to fixed. Returns false if the row is too large
+     * or cannot hold a whole number of item groups.
      * @param bytes line size in bytes.
      */
-    void setFixedLineSize(int bytes);
+    bool setFixedLineSize(int bytes);
     int itemRowByteLen() const { return rowSizeBytes; }
     void setColumnMode(ColumnMode mode);
     ColumnMode getColumnMode() const { return columnMode; }

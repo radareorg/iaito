@@ -385,12 +385,21 @@ QVariantMap HexdumpWidget::serializeViewProprties()
     properties[QStringLiteral("sidePanelPosition")] = static_cast<int>(sidePanelPosition);
     properties[QStringLiteral("sidePanelVisible")] = !tabs->isHidden();
     properties[QStringLiteral("hiddenSidePanelTabs")] = hiddenTabs;
+    if (ui->hexTextView->getColumnMode() == HexWidget::ColumnMode::Fixed) {
+        properties[QStringLiteral("fixedBytesPerRow")] = ui->hexTextView->itemRowByteLen();
+    }
     return properties;
 }
 
 void HexdumpWidget::deserializeViewProperties(const QVariantMap &properties)
 {
     MemoryDockWidget::deserializeViewProperties(properties);
+    // Older layouts and dynamically sized views have no fixed row width.
+    const int bytes = properties.value(QStringLiteral("fixedBytesPerRow")).toInt();
+    if (!ui->hexTextView->setFixedLineSize(bytes)
+        && ui->hexTextView->getColumnMode() == HexWidget::ColumnMode::Fixed) {
+        ui->hexTextView->setColumnMode(HexWidget::ColumnMode::PowerOf2);
+    }
     const auto defaultPosition = SidePanelPosition::Bottom;
     const int position
         = properties.value(QStringLiteral("sidePanelPosition"), int(defaultPosition)).toInt();
