@@ -28,8 +28,7 @@ bool AsyncTask::wait(int timeout)
         return true;
     }
     std::unique_lock lock(stateMutex);
-    return completed.wait_for(
-        lock, std::chrono::milliseconds(timeout), [this] { return !running; });
+    return completed.wait_for(lock, std::chrono::milliseconds(timeout), [this] { return !running; });
 }
 
 bool AsyncTask::isRunning() const

@@ -1,5 +1,5 @@
-#include "common/ReferenceModel.h"
 #include "XrefsDialog.h"
+#include "common/ReferenceModel.h"
 #include "ui_XrefsDialog.h"
 
 #include "common/Helpers.h"

@@ -21,14 +21,15 @@ QString ReferenceModel::typeLabel(const QString &type)
 QString ReferenceModel::instruction(const XrefDescription &ref, bool incoming)
 {
     return incoming || ref.type != "DATA" ? Core()->disassembleSingleInstruction(ref.from)
-                                         : QString();
+                                          : QString();
 }
 
 ReferenceModel::ReferenceModel(Direction direction, QObject *parent)
     : AddressableItemModel(parent)
     , incoming(direction == Direction::Incoming)
-    , fields(incoming ? QList<Field>{From, Type, Function, Code, Comment}
-                      : QList<Field>{From, Type, To, Function, Code, Comment})
+    , fields(
+          incoming ? QList<Field>{From, Type, Function, Code, Comment}
+                   : QList<Field>{From, Type, To, Function, Code, Comment})
 {
     connect(Core(), &IaitoCore::commentsChanged, this, [this]() {
         qhelpers::emitColumnChanged(this, column(Comment));

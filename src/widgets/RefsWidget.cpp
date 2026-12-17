@@ -1,6 +1,6 @@
 #include "RefsWidget.h"
-#include "common/ReferenceModel.h"
 #include "common/Helpers.h"
+#include "common/ReferenceModel.h"
 #include "core/MainWindow.h"
 #include "ui_ListDockWidget.h"
 

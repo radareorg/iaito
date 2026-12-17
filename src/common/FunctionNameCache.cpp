@@ -13,8 +13,8 @@ FunctionNameCache::FunctionNameCache(QAbstractItemModel *model)
         names.clear();
         // Cover every column so dynamic filters that inspect other fields run again.
         if (model->rowCount() > 0) {
-            emit model->dataChanged(model->index(0, 0),
-                                    model->index(model->rowCount() - 1, model->columnCount() - 1));
+            emit model->dataChanged(
+                model->index(0, 0), model->index(model->rowCount() - 1, model->columnCount() - 1));
         }
     };
     connect(Core(), &IaitoCore::functionRenamed, this, invalidate);

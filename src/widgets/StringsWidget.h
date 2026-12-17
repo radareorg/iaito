@@ -87,7 +87,6 @@ private slots:
 private:
     std::unique_ptr<Ui::StringsWidget> ui;
 
-
     StringsModel *model;
     StringsProxyModel *proxyModel;
     QList<StringDescription> strings;

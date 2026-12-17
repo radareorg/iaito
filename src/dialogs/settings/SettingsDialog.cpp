@@ -34,34 +34,42 @@ SettingsDialog::SettingsDialog(QWidget *parent)
     auto *asmOptions = new AsmOptionsWidget(this);
     auto *shortcutsOptions = new ShortcutsOptionsWidget(this);
 
-    const struct {
+    const struct
+    {
         Section section;
         QString title;
         QWidget *page;
         QString icon;
-    } categories[] = {
-        {Section::Appearance, tr("Appearance"), new AppearanceOptionsWidget(this),
-         QStringLiteral("polar.svg")},
-        {Section::Disassembly, tr("Disassembly"), asmOptions,
-         QStringLiteral("disas.svg")},
-        {Section::Metadata, tr("Metadata"), new MetadataOptionsWidget(this),
-         QStringLiteral("cog_light.svg")},
-        {Section::Graph, tr("Graph"), new GraphOptionsWidget(this),
-         QStringLiteral("graph.svg")},
-        {Section::Debug, tr("Debug"), new DebugOptionsWidget(this),
-         QStringLiteral("bug.svg")},
-        {Section::Plugins, tr("Plugins"), pluginsDialog,
-         QStringLiteral("plugins.svg")},
-        {Section::Scripts, tr("Scripts"), scripts,
-         QStringLiteral("initialization.svg")},
-        {Section::Analysis, tr("Analysis"), new AnalOptionsWidget(this),
-         QStringLiteral("cog_light.svg")},
-        {Section::Shortcuts, tr("Shortcuts"), shortcutsOptions,
-         QStringLiteral("download_black.svg")},
-        {Section::Webserver, tr("Webserver"), new WebserverOptionsWidget(this),
-         QStringLiteral("cloud.svg")},
-        {Section::Samples, tr("Samples"), new SamplesOptionsWidget(this),
-         QStringLiteral("cog_light.svg")}};
+    } categories[]
+        = {{Section::Appearance,
+            tr("Appearance"),
+            new AppearanceOptionsWidget(this),
+            QStringLiteral("polar.svg")},
+           {Section::Disassembly, tr("Disassembly"), asmOptions, QStringLiteral("disas.svg")},
+           {Section::Metadata,
+            tr("Metadata"),
+            new MetadataOptionsWidget(this),
+            QStringLiteral("cog_light.svg")},
+           {Section::Graph, tr("Graph"), new GraphOptionsWidget(this), QStringLiteral("graph.svg")},
+           {Section::Debug, tr("Debug"), new DebugOptionsWidget(this), QStringLiteral("bug.svg")},
+           {Section::Plugins, tr("Plugins"), pluginsDialog, QStringLiteral("plugins.svg")},
+           {Section::Scripts, tr("Scripts"), scripts, QStringLiteral("initialization.svg")},
+           {Section::Analysis,
+            tr("Analysis"),
+            new AnalOptionsWidget(this),
+            QStringLiteral("cog_light.svg")},
+           {Section::Shortcuts,
+            tr("Shortcuts"),
+            shortcutsOptions,
+            QStringLiteral("download_black.svg")},
+           {Section::Webserver,
+            tr("Webserver"),
+            new WebserverOptionsWidget(this),
+            QStringLiteral("cloud.svg")},
+           {Section::Samples,
+            tr("Samples"),
+            new SamplesOptionsWidget(this),
+            QStringLiteral("cog_light.svg")}};
 
     for (const auto &category : categories) {
         auto *item = new QTreeWidgetItem(ui->configCategories, QStringList{category.title});
@@ -160,8 +168,8 @@ void SettingsDialog::chooseThemeIcons()
 {
     QList<QPair<void *, QString>> icons;
     for (int i = 0; i < ui->categoryComboBox->count(); ++i) {
-        icons.append({ui->configCategories->topLevelItem(i),
-                      ui->categoryComboBox->itemData(i).toString()});
+        icons.append(
+            {ui->configCategories->topLevelItem(i), ui->categoryComboBox->itemData(i).toString()});
     }
     qhelpers::setThemeIcons(icons, [this](void *object, const QIcon &icon) {
         auto *item = static_cast<QTreeWidgetItem *>(object);

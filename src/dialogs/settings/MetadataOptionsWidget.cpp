@@ -1,5 +1,5 @@
-#include "core/Iaito.h"
 #include "MetadataOptionsWidget.h"
+#include "core/Iaito.h"
 #include "ui_MetadataOptionsWidget.h"
 
 #include "SettingsDialog.h"
