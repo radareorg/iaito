@@ -114,6 +114,43 @@ private slots:
         Core()->cmd("axC 0x1000 @ 0x1100");
     }
 
+    void zoomReusesListing()
+    {
+        const auto restore = qScopeGuard([] {
+            Core()->clearAddressRangeSelection();
+            Config()->setZoomFactor(1.0);
+        });
+        TestDisassemblyWidget widget;
+        widget.getSeekable()->setSynchronization(false);
+        widget.resize(1100, 700);
+        widget.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&widget));
+        widget.getSeekable()->seek(0x100);
+        widget.showTokenLine("cached instruction");
+        auto *edit = qobject_cast<DisassemblyTextEdit *>(widget.getTextWidget());
+        QVERIFY(edit);
+        const QString original = edit->toPlainText();
+        const int rows = edit->blockCount();
+        edit->setTextCursor(edit->document()->find("cached"));
+
+        Config()->setZoomFactor(1.5);
+        QVERIFY(edit->blockCount() < rows);
+        QCOMPARE(edit->document()->firstBlock().text(), QString("cached instruction"));
+        QCOMPARE(edit->textCursor().selectedText(), QString("cached"));
+        QCOMPARE(widget.getLines().size(), edit->blockCount());
+        Config()->setZoomFactor(0.75);
+        QVERIFY(edit->blockCount() > rows);
+        QVERIFY(edit->toPlainText().startsWith(original));
+        QCOMPARE(widget.getLines().size(), edit->blockCount());
+        Config()->setZoomFactor(1.0);
+        QCOMPARE(edit->toPlainText(), original);
+        QCOMPARE(edit->textCursor().selectedText(), QString("cached"));
+
+        // A content change must still discard the cached listing.
+        Core()->triggerAsmOptionsChanged();
+        QVERIFY(!edit->toPlainText().contains("cached instruction"));
+    }
+
     void immediateBaseMenuAlwaysVisible()
     {
         TempConfig config;

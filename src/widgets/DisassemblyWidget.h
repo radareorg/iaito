@@ -70,7 +70,6 @@ public slots:
 
 protected slots:
     void on_seekChanged(RVA offset);
-    void on_refreshContents();
     void refreshIfInRange(RVA offset);
     void refreshDisasm(RVA offset = RVA_INVALID);
 
@@ -85,7 +84,7 @@ protected:
     AddressScrollBar *addressScrollBar;
     QList<DisassemblyLine> lines;
     QMap<RVA, RVA> functionRanges;
-    /// Contiguous listing `lines` was cut from, reused while scrolling.
+    /// Contiguous listing `lines` was cut from, reused while scrolling or resizing.
     QList<DisassemblyLine> cachedLines;
     bool useCachedLines = false;
     /// Number of lines currently shown in the document.
@@ -207,10 +206,6 @@ public:
 
     QTextCursor cursorOnCharacter(const QPoint &pos) const;
     QList<QRectF> blockRects() const;
-
-public:
-signals:
-    void refreshContents();
 
 protected:
     bool viewportEvent(QEvent *event) override;

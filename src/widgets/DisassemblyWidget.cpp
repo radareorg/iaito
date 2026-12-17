@@ -330,7 +330,6 @@ DisassemblyWidget::DisassemblyWidget(MainWindow *main)
             wheelScroll(&wheel);
         });
     new TouchScrollController(mDisasTextEdit, leftPanel);
-    mDisasTextEdit->setFont(Config()->getFont());
     mDisasTextEdit->setReadOnly(true);
     mDisasTextEdit->setLineWrapMode(QPlainTextEdit::WidgetWidth);
     // wrapping breaks readCurrentDisassemblyOffset() at the moment :-(
@@ -413,11 +412,6 @@ DisassemblyWidget::DisassemblyWidget(MainWindow *main)
 
     mCtxMenu->viewOptionsMenu()->addAction(&syncAction);
     connect(seekable, &IaitoSeekable::seekableSeekChanged, this, &DisassemblyWidget::on_seekChanged);
-    connect(
-        mDisasTextEdit,
-        &DisassemblyTextEdit::refreshContents,
-        this,
-        &DisassemblyWidget::on_refreshContents);
 
     connect(
         mCtxMenu,
@@ -669,7 +663,7 @@ void DisassemblyWidget::refreshIfInRange(RVA offset)
 
 void DisassemblyWidget::refreshDisasm(RVA offset)
 {
-    // Only the scroll that set it may reuse the cache, never a deferred refresh
+    // Only the current scroll or resize may reuse the cache, never a deferred refresh.
     const bool cached = useCachedLines;
     useCachedLines = false;
     if (!disasmRefresh->attemptRefresh(offset == RVA_INVALID ? nullptr : new RVA(offset))) {
@@ -691,6 +685,7 @@ void DisassemblyWidget::refreshDisasm(RVA offset)
     setHoveredToken({});
 
     if (maxLines <= 0) {
+        cachedLines.clear();
         connectCursorPositionChanged(true);
         mDisasTextEdit->clear();
         connectCursorPositionChanged(false);
@@ -709,7 +704,7 @@ void DisassemblyWidget::refreshDisasm(RVA offset)
     const QList<DisassemblyLine> oldLines = lines;
     if (cached) {
         if (cachedIndex < 0 || cachedLines.size() - cachedIndex < maxLines) {
-            // Miss while scrolling: fetch ahead so the next scrolls are free.
+            // Fetch ahead for subsequent scrolls or zooming out.
             cachedLines = fetchLines(topOffset, maxLines * 3);
             cachedIndex = 0;
         }
@@ -899,7 +894,7 @@ bool DisassemblyWidget::documentMatchesLines(const QList<DisassemblyLine> &ref, 
     return true;
 }
 
-// Scrolls by editing only the rows that changed, retaining the other text layouts.
+// Edit only the rows exposed or removed by scrolling or a change in visible line count.
 bool DisassemblyWidget::updateDocumentIncrementally(
     const QList<DisassemblyLine> &oldLines, int newVisible)
 {
@@ -934,9 +929,13 @@ bool DisassemblyWidget::updateDocumentIncrementally(
             return false;
         }
     } else {
-        return false;
+        keep = qMin(oldVisible, newVisible);
+        if (!sameLines(oldLines, 0, lines, 0, keep)) {
+            return false;
+        }
     }
 
+    const int horizontal = mDisasTextEdit->horizontalScrollBar()->value();
     connectCursorPositionChanged(true);
     mDisasTextEdit->setLockScroll(true);
     mDisasTextEdit->setUpdatesEnabled(false);
@@ -950,6 +949,13 @@ bool DisassemblyWidget::updateDocumentIncrementally(
         cursor.movePosition(QTextCursor::NextBlock, QTextCursor::KeepAnchor, shift);
         cursor.removeSelectedText();
         decorateBlock(doc->firstBlock(), lines.at(0), bbColor);
+    } else if (keep < oldVisible) {
+        const QTextBlock last = doc->findBlockByNumber(keep - 1);
+        cursor.setPosition(last.position() + last.length() - 1);
+        cursor.movePosition(QTextCursor::End, QTextCursor::KeepAnchor);
+        cursor.removeSelectedText();
+    }
+    if (shift >= 0) {
         cursor.movePosition(QTextCursor::End);
         for (int i = keep; i < newVisible; i++) {
             cursor.insertBlock();
@@ -959,12 +965,6 @@ bool DisassemblyWidget::updateDocumentIncrementally(
         }
     } else {
         const int prepend = -shift;
-        if (keep < oldVisible) {
-            const QTextBlock last = doc->findBlockByNumber(keep - 1);
-            cursor.setPosition(last.position() + last.length() - 1);
-            cursor.movePosition(QTextCursor::End, QTextCursor::KeepAnchor);
-            cursor.removeSelectedText();
-        }
         cursor.setPosition(0);
         for (int i = 0; i < prepend; i++) {
             insertLineText(cursor, lines.at(i));
@@ -976,9 +976,9 @@ bool DisassemblyWidget::updateDocumentIncrementally(
         for (int i = 0; i <= prepend && block.isValid(); i++, block = block.next()) {
             decorateBlock(block, lines.at(i), bbColor);
         }
-        if (keep < oldVisible) {
-            decorateBlock(doc->findBlockByNumber(newVisible - 1), lines.at(newVisible - 1), bbColor);
-        }
+    }
+    if (shift <= 0 && keep < oldVisible) {
+        decorateBlock(doc->lastBlock(), lines.at(newVisible - 1), bbColor);
     }
     cursor.endEditBlock();
     // Reused block nodes keep the layout of their previous text, recompute it
@@ -1004,10 +1004,15 @@ bool DisassemblyWidget::updateDocumentIncrementally(
         highlightCurrentLine();
         highlightPCLine();
     }
-    if (Core()->hasAddressRangeSelection()) {
+    // Keep an exact text selection when only rows below it changed.
+    // Reapply a synced range if the changed end of the listing can intersect it.
+    if (Core()->hasAddressRangeSelection()
+        && (shift != 0 || Core()->getAddressRangeSelectionEnd() >= lines.at(keep - 1).offset)) {
         applyAddressRangeSelection(
             Core()->getAddressRangeSelectionStart(), Core()->getAddressRangeSelectionEnd());
     }
+    // Restoring an offscreen cursor can scroll a long line horizontally.
+    mDisasTextEdit->horizontalScrollBar()->setValue(horizontal);
     leftPanel->update();
     return true;
 }
@@ -1171,6 +1176,7 @@ bool DisassemblyWidget::updateMaxLines()
 
     if (currentMaxLines != maxLines) {
         maxLines = currentMaxLines;
+        useCachedLines = !cachedLines.isEmpty();
         refreshDisasm();
         return true;
     }
@@ -2041,11 +2047,6 @@ QString DisassemblyWidget::getWindowTitle() const
     return tr("Disassembly");
 }
 
-void DisassemblyWidget::on_refreshContents()
-{
-    updateMaxLines();
-}
-
 void DisassemblyWidget::on_seekChanged(RVA offset)
 {
     clearJumpSelection();
@@ -2070,9 +2071,10 @@ void DisassemblyWidget::fontsUpdatedSlot()
 {
     setupFonts();
 
-    if (!updateMaxLines()) { // updateMaxLines() returns true if it already
-                             // refreshed.
-        refreshDisasm();
+    if (!updateMaxLines()) {
+        // The text document already relaid out the same rows at the new size.
+        leftPanel->invalidateJumpLines();
+        refreshDisassemblyHover();
     }
 }
 
@@ -2163,7 +2165,6 @@ bool DisassemblyTextEdit::viewportEvent(QEvent *event)
             qreal zoomFactor = Config()->getZoomFactor();
             zoomFactor += delta > 0 ? 0.1 : -0.1;
             Config()->setZoomFactor(zoomFactor);
-            emit refreshContents();
             event->accept();
             return true;
         }

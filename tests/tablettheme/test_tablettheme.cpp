@@ -536,6 +536,7 @@ private slots:
         QScroller::scroller(other)->stop();
         QCOMPARE(disasm.getSeekable()->getOffset(), selected);
         disasm.showListing(listing);
+        QCOMPARE(edit->horizontalScrollBar()->value(), 0);
         const int tokenPosition = edit->toPlainText().indexOf("0x400");
         QVERIFY(tokenPosition >= 0);
         QTextCursor token(edit->document());
