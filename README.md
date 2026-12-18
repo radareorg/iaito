@@ -17,6 +17,14 @@ iaito is the official graphical interface for radare2, a libre reverse engineeri
 
 ## Help
 
+For large files, open **Load Options → Background (experimental)**.
+Select **Binary loading (r2 -t)** to browse raw bytes while RBin loads
+the file. If analysis is enabled, it starts in the background once the maps and
+symbols are ready. Select only **Analysis** in this group to wait for RBin
+and then browse while the Functions panel fills in. Use **Stop** in the status
+bar to interrupt. These options apply to one open. The workers share the live
+radare2 session, so editing or running commands during loading can cause crashes.
+
 For touchscreens, select **Tablet** in **Settings → Appearance → Interface Theme**.
 This Adwaita-inspired light theme provides large controls and list rows, swipe scrolling with
 momentum and edge bounce, and long-press context menus. Swipe tab strips to scroll them

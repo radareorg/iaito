@@ -18,7 +18,7 @@ class VisualNavbar : public QToolBar
 
     enum class DataType : int { Unallocated, Code, Data, String, Symbol, Instruction, Count };
     enum class ColorPalette { Default, Greyscale, Theme, Rainbow };
-    enum class LaneSourceKind { Analysis, Permissions };
+    enum class LaneSourceKind { Analysis, Permissions, Marks };
 
     struct AxisToAddress
     {
@@ -119,9 +119,10 @@ private:
     double addressToLocalPosition(RVA address);
     QList<QString> sectionsForAddress(RVA address);
     QString toolTipForAddress(RVA address, int laneIndex);
-    LaneData fetchRangeData(const QString &rangeId);
-    LaneData fetchLaneData(const LaneConfig &config);
-    LaneData fetchMetadataLane(const LaneConfig &config, LaneSourceKind sourceKind);
+    LaneData fetchRangeData(const QString &rangeId, const QJsonObject &statsObj);
+    LaneData fetchLaneData(const LaneConfig &config, const QJsonObject &statsObj);
+    LaneData metadataLane(
+        const LaneConfig &config, LaneSourceKind sourceKind, const QJsonObject &statsObj);
     LaneData fetchBarsLane(const LaneConfig &config, const QString &mode, bool minusEntropy);
     QList<RangeSegment> rangesFromJson(
         const QJsonObject &object, RVA fallbackFrom, RVA fallbackTo) const;

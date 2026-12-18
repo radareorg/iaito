@@ -113,6 +113,7 @@ private slots:
     void refreshRelocs();
 
 private:
+    RefreshDeferrer *refreshDeferrer;
     RelocsModel *relocsModel;
     RelocsProxyModel *relocsProxyModel;
     QList<RelocDescription> relocs;

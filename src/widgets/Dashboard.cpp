@@ -29,6 +29,7 @@ Dashboard::Dashboard(MainWindow *main)
 {
     ui->setupUi(this);
 
+    refreshDeferrer = createRefreshDeferrer([this]() { updateContents(); });
     connect(Core(), &IaitoCore::refreshAll, this, &Dashboard::updateContents);
 }
 
@@ -36,6 +37,9 @@ Dashboard::~Dashboard() {}
 
 void Dashboard::updateContents()
 {
+    if (!refreshDeferrer->attemptRefresh(nullptr)) {
+        return;
+    }
     QJsonDocument docu = Core()->getFileInfo();
     QJsonObject item = docu.object()["core"].toObject();
     QJsonObject item2 = docu.object()["bin"].toObject();

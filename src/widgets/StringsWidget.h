@@ -86,6 +86,7 @@ private slots:
 
 private:
     std::unique_ptr<Ui::StringsWidget> ui;
+    RefreshDeferrer *refreshDeferrer;
 
     StringsModel *model;
     StringsProxyModel *proxyModel;

@@ -209,6 +209,7 @@ private:
 
     std::unique_ptr<Ui::ClassesWidget> ui;
 
+    RefreshDeferrer *refreshDeferrer;
     BinClassesModel *bin_model = nullptr;
     AnalClassesModel *anal_model = nullptr;
     ClassesSortFilterProxyModel *proxy_model;

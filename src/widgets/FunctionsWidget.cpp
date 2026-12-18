@@ -650,6 +650,13 @@ FunctionsWidget::FunctionsWidget(MainWindow *main)
 
 FunctionsWidget::~FunctionsWidget() {}
 
+void FunctionsWidget::showAnalysisProgress(const QList<FunctionDescription> &snapshot)
+{
+    functionModel->beginResetModel();
+    functions = snapshot;
+    functionModel->endResetModel();
+}
+
 void FunctionsWidget::refreshTree()
 {
     functionModel->beginResetModel();

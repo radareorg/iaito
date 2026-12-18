@@ -8,6 +8,7 @@
 #include "common/InitialOptions.h"
 #include "core/Iaito.h" // only needed for ut64
 
+#include <functional>
 #include <memory>
 
 #include <QEvent>
@@ -103,6 +104,8 @@ public:
     void openNewFile(InitialOptions &options, bool skipOptionsDialog = false);
     bool openProject(const QString &project_name);
     void openCurrentCore(InitialOptions &options, bool skipOptionsDialog = false);
+    void startBackgroundLoad(
+        const QSharedPointer<InitialLoadTask> &task, std::function<void()> afterBin = {});
 
     /**
      * @param quit whether to show destructive button in dialog
@@ -184,7 +187,7 @@ signals:
     void uiReady();
 
 public slots:
-    void finalizeOpen();
+    void finalizeOpen(bool loadingBin = false);
     /**
      * @brief Update the status bar with current address and optional name.
      * @param addr address to display
@@ -324,6 +327,8 @@ private:
     VisualNavbar *visualNavbar = nullptr;
     Omnibar *omnibar = nullptr;
     ProgressIndicator *tasksProgressIndicator;
+    QSharedPointer<InitialLoadTask> initialLoad;
+    bool closeAfterLoad = false;
     QToolButton *webserverButton = nullptr;
     bool webserverRunning = false;
     QByteArray emptyState;

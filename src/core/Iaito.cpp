@@ -20,6 +20,7 @@
 #include "common/AsyncTask.h"
 #include "common/BasicInstructionHighlighter.h"
 #include "common/Configuration.h"
+#include "common/InitialLoadTask.h"
 #include "common/Json.h"
 #include "common/R2Shims.h"
 #include "common/R2Task.h"
@@ -773,6 +774,14 @@ QStringList IaitoCore::autocomplete(const QString &cmd, RLinePromptType promptTy
     return r;
 }
 
+static bool isR2Project(RIODesc *file)
+{
+    // r2 -t also opens projects synchronously. They replace the current IO session.
+    ut8 header[8];
+    return r_io_desc_read_at(file, 0, header, sizeof(header)) == sizeof(header)
+           && !memcmp(header, "RPRJ", 4);
+}
+
 /**
  * @brief IaitoCore::loadFile
  * Load initial file. TODO Maybe use the "o" commands?
@@ -783,6 +792,7 @@ QStringList IaitoCore::autocomplete(const QString &cmd, RLinePromptType promptTy
  * @param va
  * @param loadbin Load RBin information
  * @param forceBinPlugin
+ * @param background If supplied, return an unstarted RBin task for a regular binary.
  * @return
  */
 bool IaitoCore::loadFile(
@@ -793,7 +803,8 @@ bool IaitoCore::loadFile(
     int va,
     bool bincache,
     bool loadbin,
-    const QString &forceBinPlugin)
+    const QString &forceBinPlugin,
+    QSharedPointer<InitialLoadTask> *background)
 {
     CORE_LOCK();
     r_config_set_i(core->config, "io.va", va);
@@ -834,6 +845,25 @@ bool IaitoCore::loadFile(
         if (haveMapAddr && baddr == RVA_INVALID) {
             binAddr = realMapAddr;
         }
+        if (background && !isR2Project(f)) {
+            // Give the hex and disassembly views a flat file until RBin supplies
+            // the real maps. Keep it as a fallback for unrecognized formats.
+            RIOMap *map = r_io_map_add(core->io, f->fd, perms, 0, loadAddr, r_io_desc_size(f));
+            const ut32 id = map ? map->id : UT32_MAX;
+            r_core_seek(core, loadAddr, true);
+            *background = QSharedPointer<InitialLoadTask>::create(path, binAddr);
+            connect(background->data(), &AsyncTask::finished, this, [=, this, fd = f->fd]() {
+                CORE_LOCK();
+                RList *maps = r_io_map_get_by_fd(core->io, fd);
+                RIOMap *preview = r_io_map_get(core->io, id);
+                if (preview && preview->fd == fd && r_list_length(maps) > 1) {
+                    r_io_map_del(core->io, id);
+                }
+                r_list_free(maps);
+                finishFileLoad(loadAddr, haveMapAddr, true, perms);
+            });
+            return true;
+        }
         if (!r_core_bin_load(core, path.toUtf8().constData(), binAddr)) {
             R_LOG_ERROR("Cannot find rbin information");
         }
@@ -856,6 +886,13 @@ bool IaitoCore::loadFile(
         r_core_cmdf(core, "'s 0x%" PFMT64x, loadAddr);
         haveEntry = false;
     }
+    finishFileLoad(loadAddr, haveMapAddr, haveEntry, perms);
+    return true;
+}
+
+void IaitoCore::finishFileLoad(ut64 loadAddr, bool haveMapAddr, bool haveEntry, int perms)
+{
+    CORE_LOCK();
     r_core_bin_export_info(core, R_MODE_SET);
 
     /*
@@ -868,7 +905,7 @@ bool IaitoCore::loadFile(
     if (!debug) {
         if (haveMapAddr) {
             // like `r2 -m`, seek where the file has been mapped
-            r_core_seek(core, realMapAddr, true);
+            r_core_seek(core, loadAddr, true);
         } else if (haveEntry && r_flag_get(core->flags, "entry0")) {
             r_core_cmd0(core, "'s entry0");
         } else if (loadAddr) {
@@ -885,7 +922,6 @@ bool IaitoCore::loadFile(
     Core()->loadSecondaryIaitoRC();
 
     fflush(stdout);
-    return true;
 }
 
 bool IaitoCore::tryFile(QString path, bool rw)
@@ -3401,7 +3437,7 @@ QList<ExceptionRegion> IaitoCore::getExceptionRegions(RVA function)
         const QRegularExpression jsonHelp(QStringLiteral("\\biw\\[[^\\]\\n]*j"));
         exceptionJsonSupport = help.contains(jsonHelp) ? 1 : 0;
     }
-    if (!exceptionJsonSupport) {
+    if (!exceptionJsonSupport || !r_bin_cur(core()->bin)) {
         return {};
     }
     const auto regions = ExceptionRegion::parse(cmdj("iwj").array());
@@ -5190,25 +5226,24 @@ QString IaitoCore::flagNameAt(RVA offset, const QStringList &names)
             }
         }
     }
-    struct Match
+    // Range iteration scans every flag, even for one address. Column sizing
+    // calls this for many rows when the imports and symbols panels refresh.
+    RFlagItem *flag;
+#ifdef r_flag_item_vec_foreach
+    const auto *flags = r_flag_get_vec(core->flags, offset);
+    RFlagItem **it;
+    r_flag_item_vec_foreach(flags, it, flag)
+#else
+    const auto *flags = r_flag_get_list(core->flags, offset);
+    RListIter *it;
+    IaitoRListForeach(flags, it, RFlagItem, flag)
+#endif
     {
-        const QStringList &names;
-        QString flag;
-    } match{names, {}};
-    r_flag_foreach_range(
-        core->flags,
-        offset,
-        offset + 1,
-        [](RFlagItem *flag, void *user) {
-            auto &match = *static_cast<Match *>(user);
-            if (flag->realname && match.names.contains(QString::fromUtf8(flag->realname))) {
-                match.flag = QString::fromUtf8(flag->name);
-                return false;
-            }
-            return true;
-        },
-        &match);
-    return match.flag;
+        if (flag->realname && names.contains(QString::fromUtf8(flag->realname))) {
+            return QString::fromUtf8(flag->name);
+        }
+    }
+    return {};
 }
 
 QString IaitoCore::flagColor(const QString &name)

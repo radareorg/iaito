@@ -210,6 +210,7 @@ StringsWidget::StringsWidget(MainWindow *main)
     });
     clearShortcut->setContext(Qt::WidgetWithChildrenShortcut);
 
+    refreshDeferrer = createRefreshDeferrer([this]() { refreshStrings(); });
     connect(Core(), &IaitoCore::refreshAll, this, &StringsWidget::refreshStrings);
     connect(Core(), &IaitoCore::codeRebased, this, &StringsWidget::refreshStrings);
     connect(Core(), &IaitoCore::commentsChanged, this, [this]() {
@@ -237,6 +238,9 @@ StringsWidget::~StringsWidget()
 
 void StringsWidget::refreshStrings()
 {
+    if (!refreshDeferrer->attemptRefresh(nullptr)) {
+        return;
+    }
     auto strings = Core()->getAllStrings();
     model->beginResetModel();
     this->strings = strings;

@@ -223,6 +223,9 @@ private slots:
         auto flag = r_flag_get(Core()->core()->flags, symbolFlag.toUtf8().constData());
         QVERIFY(flag);
         QCOMPARE(flag->size, ut64(16));
+        r_flag_item_set_realname(Core()->core()->flags, flag, "foo::bar()");
+        QCOMPARE(Core()->flagNameAt(0x100, {"foo::bar()"}), symbolFlag);
+        QVERIFY(Core()->flagNameAt(0x101, {"foo::bar()"}).isEmpty());
         QCOMPARE(
             QString::fromUtf8(r_flag_get_meta(Core()->core()->flags, flag->id)->comment),
             QString("keep comment"));

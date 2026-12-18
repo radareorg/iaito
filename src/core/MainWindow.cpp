@@ -8,6 +8,7 @@
 #include "common/BugReporting.h"
 #include "common/FilePaths.h"
 #include "common/Helpers.h"
+#include "common/InitialLoadTask.h"
 #include "common/ProgressIndicator.h"
 #include "common/RunScriptTask.h"
 #include "common/SamplesDB.h"
@@ -1024,7 +1025,13 @@ MainWindow::MainWindow(QWidget *parent)
     initUI();
 }
 
-MainWindow::~MainWindow() {}
+MainWindow::~MainWindow()
+{
+    if (initialLoad) {
+        initialLoad->interrupt();
+        initialLoad->wait();
+    }
+}
 
 void MainWindow::initUI()
 {
@@ -2539,6 +2546,10 @@ void MainWindow::openCurrentCore(InitialOptions &options, bool skipOptionsDialog
 
 void MainWindow::openNewFile(InitialOptions &options, bool skipOptionsDialog)
 {
+    if (initialLoad) {
+        statusBar()->showMessage(tr("Stop the background task before opening another file."), 4000);
+        return;
+    }
     setFilename(options.filename);
 
     /* Prompt to load filename.r2 script */
@@ -2625,6 +2636,10 @@ void MainWindow::displayInitialOptionsDialog(
 
 bool MainWindow::openProject(const QString &project_name)
 {
+    if (initialLoad) {
+        statusBar()->showMessage(tr("Stop the background task before opening a project."), 4000);
+        return false;
+    }
     if (!IaitoCore::isProjectNameValid(project_name)) {
         QMessageBox::critical(this, tr("Error"), tr("Invalid project name."));
         return false;
@@ -2640,11 +2655,72 @@ bool MainWindow::openProject(const QString &project_name)
     return true;
 }
 
-void MainWindow::finalizeOpen()
+void MainWindow::startBackgroundLoad(
+    const QSharedPointer<InitialLoadTask> &task, std::function<void()> afterBin)
 {
-    core->getOpcodes();
+    if (initialLoad) {
+        return;
+    }
+    initialLoad = task;
+    ui->actionAnalyze->setEnabled(false);
+    auto *stop = new QToolButton(this);
+    stop->setObjectName("stopBackgroundLoad");
+    stop->setText(tr("%1…  Stop").arg(task->getTitle()));
+    statusBar()->addPermanentWidget(stop);
+    connect(stop, &QToolButton::clicked, this, [this, stop]() {
+        initialLoad->interrupt();
+        stop->setText(tr("Stopping…"));
+        stop->setEnabled(false);
+    });
+    connect(
+        task.data(),
+        &InitialLoadTask::functionsDiscovered,
+        functionsDock,
+        &FunctionsWidget::showAnalysisProgress,
+        Qt::QueuedConnection);
+    auto finish = [this, stop, afterBin]() {
+        const auto finished = initialLoad;
+        initialLoad.clear();
+        stop->hide();
+        stop->deleteLater();
+        ui->actionAnalyze->setEnabled(true);
+        if (closeAfterLoad) {
+            closeAfterLoad = false;
+            if (close()) {
+                return;
+            }
+        }
+        if (finished->isInterrupted()) {
+            statusBar()->showMessage(tr("Background task stopped"), 5000);
+        } else if (finished->failed()) {
+            statusBar()->showMessage(tr("Could not load binary information"), 5000);
+        } else if (afterBin) {
+            afterBin();
+            return;
+        }
+        core->updateSeek();
+        refreshAll();
+    };
+    connect(task.data(), &AsyncTask::finished, this, finish);
+    // Let the initial layout, seek and paint events settle before mutating RCore.
+    QTimer::singleShot(0, this, [this, finish]() {
+        if (initialLoad->isInterrupted()) {
+            finish();
+        } else {
+            core->getAsyncTaskManager()->start(initialLoad);
+        }
+    });
+}
+
+void MainWindow::finalizeOpen(bool loadingBin)
+{
+    if (!loadingBin) {
+        core->getOpcodes();
+    }
     core->updateSeek();
-    refreshAll();
+    if (!loadingBin) {
+        refreshAll();
+    }
     // Add fortune message
     core->message("\n" + core->cmdRaw("fo"));
 
@@ -2767,6 +2843,12 @@ void MainWindow::setFilename(const QString &fn)
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
+    if (initialLoad) {
+        closeAfterLoad = true;
+        initialLoad->interrupt();
+        event->ignore();
+        return;
+    }
     RCore *kore = iaitoPluginCore();
     if (kore != nullptr) {
         // TODO: restore configs :)
@@ -4441,6 +4523,9 @@ void MainWindow::on_actionRefresh_Panels_triggered()
  */
 void MainWindow::on_actionAnalyze_triggered()
 {
+    if (initialLoad) {
+        return;
+    }
     InitialOptions options;
     options.filename = getFilename();
     options.arch = core->getConfig("asm.arch");

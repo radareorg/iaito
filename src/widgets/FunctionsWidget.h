@@ -113,6 +113,7 @@ class FunctionsWidget : public ListDockWidget
 public:
     explicit FunctionsWidget(MainWindow *main);
     ~FunctionsWidget() override;
+    void showAnalysisProgress(const QList<FunctionDescription> &snapshot);
     void changeSizePolicy(QSizePolicy::Policy hor, QSizePolicy::Policy ver);
 
 private slots:

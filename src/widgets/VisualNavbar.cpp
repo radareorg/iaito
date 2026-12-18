@@ -351,7 +351,13 @@ void VisualNavbar::fetchStats()
     displayFrom = 0;
     displayTo = 0;
 
-    const LaneData selectedRange = fetchRangeData(rangeId);
+    QJsonObject stats;
+    {
+        TempConfig tempConfig;
+        tempConfig.set(QStringLiteral("search.in"), rangeId);
+        stats = Core()->cmdj(QStringLiteral("p-j %1").arg(blockCount())).object();
+    }
+    const LaneData selectedRange = fetchRangeData(rangeId, stats);
     if (!isValidRange(selectedRange.from, selectedRange.to)) {
         return;
     }
@@ -364,7 +370,7 @@ void VisualNavbar::fetchStats()
 
     for (const LaneConfig &config : laneConfigs) {
         if (config.sourceId != QLatin1String("none")) {
-            lanes << fetchLaneData(config);
+            lanes << fetchLaneData(config, stats);
         }
     }
 }
@@ -631,13 +637,22 @@ VisualNavbar::resolvedDataTypeColors() const
     return colors;
 }
 
-VisualNavbar::LaneData VisualNavbar::fetchLaneData(const LaneConfig &config)
+VisualNavbar::LaneData VisualNavbar::fetchLaneData(
+    const LaneConfig &config, const QJsonObject &statsObj)
 {
     if (config.sourceId == QLatin1String("analysis")) {
-        return fetchMetadataLane(config, LaneSourceKind::Analysis);
+        return metadataLane(config, LaneSourceKind::Analysis, statsObj);
     }
     if (config.sourceId == QLatin1String("permissions")) {
-        return fetchMetadataLane(config, LaneSourceKind::Permissions);
+        return metadataLane(config, LaneSourceKind::Permissions, statsObj);
+    }
+    if (config.sourceId == QLatin1String("marks")) {
+        // p=mj scans every byte and rejects ranges larger than the block limit.
+        // The range query already counted the flags in each block.
+        const auto limit = Core()->core()->blocksize_max;
+        if (limit && displayTo - displayFrom > limit) {
+            return metadataLane(config, LaneSourceKind::Marks, statsObj);
+        }
     }
     if (config.sourceId == QLatin1String("minus-entropy")) {
         return fetchBarsLane(config, QStringLiteral("e"), true);
@@ -656,17 +671,11 @@ VisualNavbar::LaneData VisualNavbar::fetchLaneData(const LaneConfig &config)
     return fetchBarsLane(config, mode, false);
 }
 
-VisualNavbar::LaneData VisualNavbar::fetchRangeData(const QString &rangeId)
+VisualNavbar::LaneData VisualNavbar::fetchRangeData(
+    const QString &rangeId, const QJsonObject &statsObj)
 {
     LaneData lane;
     lane.rangeId = rangeId;
-
-    QJsonObject statsObj;
-    {
-        TempConfig tempConfig;
-        tempConfig.set(QStringLiteral("search.in"), rangeId);
-        statsObj = Core()->cmdj(QStringLiteral("p-j %1").arg(blockCount())).object();
-    }
 
     lane.from = statsObj[QStringLiteral("from")].toVariant().toULongLong();
     lane.to = statsObj[QStringLiteral("to")].toVariant().toULongLong();
@@ -722,20 +731,13 @@ QList<VisualNavbar::RangeSegment> VisualNavbar::rangesFromJson(
     return mergedRanges;
 }
 
-VisualNavbar::LaneData VisualNavbar::fetchMetadataLane(
-    const LaneConfig &config, LaneSourceKind sourceKind)
+VisualNavbar::LaneData VisualNavbar::metadataLane(
+    const LaneConfig &config, LaneSourceKind sourceKind, const QJsonObject &statsObj)
 {
     LaneData lane;
     lane.sourceId = config.sourceId;
     lane.rangeId = rangeId;
     lane.title = sourceLabel(config.sourceId);
-
-    QJsonObject statsObj;
-    {
-        TempConfig tempConfig;
-        tempConfig.set(QStringLiteral("search.in"), rangeId);
-        statsObj = Core()->cmdj(QStringLiteral("p-j %1").arg(blockCount())).object();
-    }
 
     lane.from = statsObj[QStringLiteral("from")].toVariant().toULongLong();
     lane.to = statsObj[QStringLiteral("to")].toVariant().toULongLong();
@@ -770,7 +772,10 @@ VisualNavbar::LaneData VisualNavbar::fetchMetadataLane(
         laneBlock.addr = block.addr;
         laneBlock.size = block.size;
 
-        if (sourceKind == LaneSourceKind::Permissions) {
+        if (sourceKind == LaneSourceKind::Marks) {
+            laneBlock.color = colorForValue(block.flags);
+            laneBlock.text = QString::number(block.flags);
+        } else if (sourceKind == LaneSourceKind::Permissions) {
             laneBlock.color = colorForPermissions(block.rwx);
             laneBlock.text = perm.isEmpty() ? tr("No permissions") : perm;
         } else {

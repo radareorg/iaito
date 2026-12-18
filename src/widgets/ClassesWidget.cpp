@@ -691,6 +691,7 @@ ClassesWidget::ClassesWidget(MainWindow *main)
         &QTreeView::customContextMenuRequested,
         this,
         &ClassesWidget::showContextMenu);
+    refreshDeferrer = createRefreshDeferrer([this]() { refreshClasses(); });
     connect(Core(), &IaitoCore::refreshAll, this, &ClassesWidget::refreshClasses);
     connect(Core(), &IaitoCore::codeRebased, this, &ClassesWidget::refreshClasses);
 
@@ -719,6 +720,9 @@ ClassesWidget::Source ClassesWidget::getSource()
 
 void ClassesWidget::refreshClasses()
 {
+    if (!refreshDeferrer->attemptRefresh(nullptr)) {
+        return;
+    }
     switch (getSource()) {
     case Source::BIN:
         if (!bin_model) {

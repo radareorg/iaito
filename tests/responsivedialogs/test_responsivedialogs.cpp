@@ -547,18 +547,57 @@ private slots:
         checkActions();
         if (name == "analysis") {
             dialog->findChild<QSlider *>("analSlider")->setValue(6);
-            dialog->findChild<QToolButton *>("AdvOptButton")->click();
-            dialog->findChild<QCheckBox *>("pdbCheckBox")->setChecked(true);
-            dialog->findChild<QCheckBox *>("scriptCheckBox")->setChecked(true);
             QCoreApplication::processEvents();
             checkActions();
-            for (const auto &buttonName : {"okButton", "cancelButton"}) {
-                auto *button = dialog->findChild<QPushButton *>(buttonName);
+            auto *scroll = dialog->findChild<QScrollArea *>("scrollArea");
+            QTRY_COMPARE(scroll->horizontalScrollBar()->maximum(), 0);
+            for (const auto &buttonName : {"okButton", "cancelButton", "AdvOptButton",
+                                           "backgroundBinCheckBox", "backgroundAnalysisCheckBox"}) {
+                auto *button = dialog->findChild<QAbstractButton *>(buttonName);
+                QVERIFY(button && button->isVisible());
+                QVERIFY(!scroll->isAncestorOf(button));
                 QVERIFY(dialog->rect().contains(
                     QRect(button->mapTo(dialog.get(), QPoint()), button->size())));
             }
-            auto *scroll = dialog->findChild<QScrollArea *>("scrollArea");
-            QTRY_COMPARE(scroll->horizontalScrollBar()->maximum(), 0);
+            auto *advanced = dialog->findChild<QPushButton *>("AdvOptButton");
+            auto *steps = dialog->findChild<QPushButton *>("stepsButton");
+            for (auto *button : {advanced, steps}) {
+                QVERIFY(button && button->isVisible());
+                if (button == steps) {
+                    scroll->ensureWidgetVisible(button);
+                }
+                button->click();
+                auto *panel = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                QVERIFY(panel && panel->parentWidget() == dialog.get());
+                QVERIFY(QTest::qWaitForWindowExposed(panel));
+                auto *area = panel->findChild<QScrollArea *>();
+                QVERIFY(area);
+                auto *buttons = panel->findChild<QDialogButtonBox *>();
+                QVERIFY(buttons && !area->isAncestorOf(buttons));
+                QWidget *last;
+                if (button == advanced) {
+                    panel->findChild<QCheckBox *>("pdbCheckBox")->setChecked(true);
+                    panel->findChild<QCheckBox *>("scriptCheckBox")->setChecked(true);
+                    last = panel->findChild<QPushButton *>("scriptSelectButton");
+                } else {
+                    last = area->findChildren<QCheckBox *>().last();
+                }
+                QVERIFY(last && last->isEnabled());
+                if (qEnvironmentVariableIsSet("IAITO_DIALOG_SCREENSHOTS")) {
+                    panel->grab().save(qEnvironmentVariable("IAITO_DIALOG_SCREENSHOTS") + "/"
+                                       + button->objectName() + "-" + QTest::currentDataTag()
+                                       + ".png");
+                }
+                panel->resize(panel->width(), 240);
+                QTRY_VERIFY(area->verticalScrollBar()->maximum() > 0);
+                QTRY_COMPARE(area->horizontalScrollBar()->maximum(), 0);
+                area->verticalScrollBar()->triggerAction(QAbstractSlider::SliderToMaximum);
+                QTRY_VERIFY(area->viewport()->rect().contains(
+                    QRect(last->mapTo(area->viewport(), QPoint()), last->size())));
+                QVERIFY(panel->rect().contains(buttons->geometry()));
+                buttons->button(QDialogButtonBox::Cancel)->click();
+                QTRY_VERIFY(!panel->isVisible());
+            }
         }
         if (name == "settings") {
             auto *categories = dialog->findChild<QComboBox *>("categoryComboBox");

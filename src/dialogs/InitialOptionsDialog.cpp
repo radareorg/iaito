@@ -1,12 +1,10 @@
 #include "InitialOptionsDialog.h"
-#include "common/AsyncTask.h"
+#include "common/InitialLoadTask.h"
 #include "ui_InitialOptionsDialog.h"
 
 #include "core/MainWindow.h"
-#include "dialogs/AsyncTaskDialog.h"
 #include "dialogs/NewFileDialog.h"
 
-#include <QAbstractTextDocumentLayout>
 #include <QApplication>
 #include <QDateTime>
 #include <QDialogButtonBox>
@@ -17,15 +15,14 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMessageBox>
+#include <QMetaProperty>
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QSettings>
-#include <QTextDocument>
 #include <QTimer>
 #include <QVBoxLayout>
-#include <QtMath>
 
 #include "common/Helpers.h"
 #include "common/ResponsiveDialog.h"
@@ -69,6 +66,45 @@ static bool analysisLogCallback(void *user, int type, const char *origin, const 
     return false;
 }
 
+// QScrollArea caps its size hint even when the screen can fit the whole form.
+static void fitContents(QDialog *dialog, QScrollArea *scroll)
+{
+    const int extra = scroll->widget()->sizeHint().height() - scroll->sizeHint().height();
+    dialog->resize(dialog->width(), dialog->sizeHint().height() + extra);
+}
+
+// Keep the controls alive between visits. Cancel only undoes edits made since opening the panel.
+static void setupOptionsDialog(
+    QPushButton *button, QWidget *panel, const QString &title, const QList<QWidget *> &fields)
+{
+    auto *dialog = new ResponsiveDialog(button->window());
+    dialog->setWindowTitle(title);
+    dialog->setAttribute(Qt::WA_WindowPropagation);
+    dialog->setWindowFlag(Qt::WindowContextHelpButtonHint, false);
+    auto *layout = new QVBoxLayout(dialog);
+    layout->addWidget(panel);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
+    layout->addWidget(buttons);
+    auto *scroll = ResponsiveDialog::makeScrollable(dialog, buttons);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    dialog->resize(520, dialog->height());
+
+    QObject::connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    QObject::connect(button, &QPushButton::clicked, dialog, [dialog, scroll, fields]() {
+        for (auto *field : fields) {
+            field->setProperty("savedValue", field->metaObject()->userProperty().read(field));
+        }
+        fitContents(dialog, scroll);
+        dialog->open();
+    });
+    QObject::connect(dialog, &QDialog::rejected, dialog, [fields]() {
+        for (auto *field : fields) {
+            field->metaObject()->userProperty().write(field, field->property("savedValue"));
+        }
+    });
+}
+
 InitialOptionsDialog::InitialOptionsDialog(MainWindow *main)
     : QDialog(nullptr)
     , // parent must not be main
@@ -77,15 +113,25 @@ InitialOptionsDialog::InitialOptionsDialog(MainWindow *main)
     , core(Core())
 {
     ui->setupUi(this);
-    ui->bodyLayout->setAlignment(Qt::AlignTop);
-    ui->programTextEdit->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
-    ui->programTextEdit->document()->setDocumentMargin(0);
-    ui->programTextEdit->viewport()->setAutoFillBackground(false);
-    connect(
-        ui->programTextEdit->document()->documentLayout(),
-        &QAbstractTextDocumentLayout::documentSizeChanged,
-        this,
-        [this](const QSizeF &size) { ui->programTextEdit->setFixedHeight(qCeil(size.height())); });
+    // Keep the native style's optical margins consistent between individual rows and columns.
+    ui->scrollArea->setAttribute(Qt::WA_LayoutUsesWidgetRect);
+    ui->writeCheckBox->setAttribute(Qt::WA_LayoutUsesWidgetRect);
+    ui->AdvOptButton->setAttribute(Qt::WA_LayoutUsesWidgetRect);
+    const QString path = main->getFilename();
+    const QString name = QFileInfo(path).fileName();
+    auto font = ui->fileName->font();
+    font.setBold(true);
+    if (font.pointSizeF() > 0) {
+        font.setPointSizeF(font.pointSizeF() * 1.35);
+    }
+    ui->fileName->setFont(font);
+    ui->fileName->setText(name.isEmpty() ? path : name);
+    ui->filePath->setText(path);
+    ui->filePath->setVisible(path != ui->fileName->text());
+    for (auto *field : {ui->fileName, ui->filePath}) {
+        field->setCursorPosition(0);
+        field->setToolTip(path);
+    }
     QScroller::grabGesture(ui->scrollArea->viewport(), QScroller::TouchGesture);
     setWindowFlags(windowFlags() & (~Qt::WindowContextHelpButtonHint));
     if (ResponsiveDialog::prepareMobilePage(this)) {
@@ -95,8 +141,8 @@ InitialOptionsDialog::InitialOptionsDialog(MainWindow *main)
         font.setPointSize(24);
         font.setBold(true);
         title->setFont(font);
-        ui->verticalLayout_10->insertWidget(0, title);
-        ui->verticalLayout_10->setContentsMargins(20, 16, 20, 16);
+        ui->mainLayout->insertWidget(0, title);
+        ui->mainLayout->setContentsMargins(20, 16, 20, 16);
     }
     ui->logoSvgWidget->load(Config()->getLogoFile());
 
@@ -158,17 +204,25 @@ InitialOptionsDialog::InitialOptionsDialog(MainWindow *main)
         {{"e! anal.pushret", tr("Analyze PUSH+RET as JMP")}, new QCheckBox(), false},
         {{"e! anal.hasnext", tr("Continue analysis after each function")}, new QCheckBox(), false}};
 
+    QList<QWidget *> steps;
     AnalysisCommands item;
     foreach (item, analysisCommands) {
         item.checkbox->setText(item.commandDesc.description);
         item.checkbox->setToolTip(item.commandDesc.command);
         item.checkbox->setChecked(item.checked);
-        ui->verticalLayout_7->addWidget(item.checkbox);
+        ui->stepsLayout->addWidget(item.checkbox);
+        steps.append(item.checkbox);
     }
 
-    ui->hideFrame->setVisible(false);
-    ui->analoptionsFrame->setVisible(false);
-    ui->advancedAnlysisLine->setVisible(false);
+    setupOptionsDialog(ui->stepsButton, ui->analysisSteps, tr("Custom Analysis Steps"), steps);
+    auto policy = ui->stepsButton->sizePolicy();
+    policy.setRetainSizeWhenHidden(true);
+    ui->stepsButton->setSizePolicy(policy);
+    setupOptionsDialog(
+        ui->AdvOptButton, ui->advancedOptions, tr("Advanced Load Options"),
+        {ui->archComboBox, ui->cpuComboBox, ui->bitsComboBox, ui->endiannessComboBox,
+         ui->kernelComboBox, ui->formatComboBox, ui->entry_loadOffset, ui->entry_mapOffset,
+         ui->pdbCheckBox, ui->pdbLineEdit, ui->scriptCheckBox, ui->scriptLineEdit});
 
     updatePDBLayout();
 
@@ -180,7 +234,18 @@ InitialOptionsDialog::InitialOptionsDialog(MainWindow *main)
 
     connect(ui->cancelButton, &QPushButton::clicked, this, &InitialOptionsDialog::reject);
 
-    ui->programTextEdit->setPlainText(main->getFilename());
+    for (auto *box : {ui->binCheckBox, ui->vaCheckBox, ui->backgroundBinCheckBox}) {
+        connect(box, &QCheckBox::toggled, this, &InitialOptionsDialog::updateBackgroundOptions);
+    }
+    on_analSlider_valueChanged(ui->analSlider->value());
+}
+
+void InitialOptionsDialog::showEvent(QShowEvent *event)
+{
+    QDialog::showEvent(event);
+    if (!isFullScreen() && !isMaximized()) {
+        fitContents(this, ui->scrollArea);
+    }
 }
 
 InitialOptionsDialog::~InitialOptionsDialog() {}
@@ -352,6 +417,7 @@ void InitialOptionsDialog::loadOptions(const InitialOptions &options)
     }
 
     ui->writeCheckBox->setChecked(options.writeEnabled);
+    ui->vaCheckBox->setChecked(options.useVA);
     ui->binCheckBox->setChecked(options.loadBinInfo);
     ui->binCacheCheckBox->setChecked(options.loadBinCache);
     ui->demangleCheckBox->setChecked(options.demangle);
@@ -360,6 +426,35 @@ void InitialOptionsDialog::loadOptions(const InitialOptions &options)
     if (!debugMode && options.script.isEmpty()) {
         restorePersistentOptions();
     }
+    if (reuseCurrentFile) {
+        ui->okButton->setText(tr("Analyze"));
+    }
+    on_analSlider_valueChanged(ui->analSlider->value());
+}
+
+void InitialOptionsDialog::updateBackgroundOptions()
+{
+    const bool analyze = ui->analSlider->value() > 0;
+    const bool canLoad = !reuseCurrentFile && !main->getFilename().startsWith("malloc:")
+                         && ui->vaCheckBox->isChecked();
+    ui->binCheckBox->setEnabled(canLoad);
+    const bool backgroundAllowed = !debugMode && !core->currentlyDebugging;
+    ui->backgroundOptions->setEnabled(backgroundAllowed);
+    const bool canLoadBin = canLoad && ui->binCheckBox->isChecked() && backgroundAllowed;
+    ui->backgroundBinCheckBox->setEnabled(canLoadBin);
+    if (!canLoadBin) {
+        ui->backgroundBinCheckBox->setChecked(false);
+    }
+    // As with r2 -t -A, analysis must wait for RBin, without blocking the GUI.
+    const bool waitForBin = ui->backgroundBinCheckBox->isChecked();
+    ui->backgroundAnalysisCheckBox->setEnabled(analyze && !waitForBin);
+    if (!analyze || waitForBin) {
+        ui->backgroundAnalysisCheckBox->setChecked(analyze);
+    }
+    ui->backgroundHint->setText(
+        waitForBin && analyze
+            ? tr("Analysis starts after loading. Editing or running commands may cause crashes.")
+            : tr("Browse while loading. Editing or running commands may cause crashes."));
 }
 
 void InitialOptionsDialog::setTooltipWithConfigHelp(QWidget *w, const char *config)
@@ -424,6 +519,33 @@ QList<CommandDescription> InitialOptionsDialog::getSelectedAdvancedAnalCmds() co
     return advanced;
 }
 
+static void applyFileOptions(
+    const InitialOptions &options, const std::function<void(const QString &)> &appendLog)
+{
+    auto *iaito = Core();
+    iaito->setCPU(options.arch, options.cpu, options.bits);
+    iaito->setConfig("anal.vars", options.analVars);
+    if (!options.os.isNull()) {
+        iaito->setConfig("asm.os", options.os);
+    }
+    if (!options.pdbFile.isNull()) {
+        appendLog(InitialOptionsDialog::tr("Loading PDB file..."));
+        iaito->loadPDB(options.pdbFile);
+    }
+    if (!options.shellcode.isNull() && options.shellcode.size() / 2 > 0) {
+        appendLog(InitialOptionsDialog::tr("Loading shellcode..."));
+        iaito->cmdRaw("wx " + options.shellcode);
+    }
+    if (options.endian != InitialOptions::Endianness::Auto) {
+        iaito->setEndianness(options.endian == InitialOptions::Endianness::Big);
+    }
+    iaito->cmdRaw("fs *");
+    if (!options.script.isNull()) {
+        appendLog(InitialOptionsDialog::tr("Executing script..."));
+        iaito->loadScript(options.script);
+    }
+}
+
 void InitialOptionsDialog::setupAndStartAnalysis()
 {
     InitialOptions options;
@@ -447,6 +569,7 @@ void InitialOptionsDialog::setupAndStartAnalysis()
     options.os = getSelectedOS();
     options.analVars = ui->varCheckBox->isChecked();
     options.writeEnabled = ui->writeCheckBox->isChecked();
+    options.useVA = ui->vaCheckBox->isChecked();
     options.loadBinInfo = ui->binCheckBox->isChecked();
     options.loadBinCache = ui->binCacheCheckBox->isChecked();
     QVariant forceBinPluginData = ui->formatComboBox->currentData();
@@ -504,6 +627,12 @@ void InitialOptionsDialog::setupAndStartAnalysis()
     MainWindow *main = this->main;
     IaitoCore *iaito = Core();
     bool reuseFile = this->reuseCurrentFile;
+    const bool backgroundBin = ui->backgroundBinCheckBox->isEnabled()
+                               && ui->backgroundBinCheckBox->isChecked();
+    const bool backgroundAnalysis = !options.analCmd.isEmpty()
+                                    && ui->backgroundAnalysisCheckBox->isEnabled()
+                                    && ui->backgroundAnalysisCheckBox->isChecked();
+    QSharedPointer<InitialLoadTask> binTask;
 
     ResponsiveDialog progressDialog;
     progressDialog.setWindowTitle(tr("Analyzing Program"));
@@ -635,8 +764,10 @@ void InitialOptionsDialog::setupAndStartAnalysis()
     QApplication::setQuitOnLastWindowClosed(false);
     setAttribute(Qt::WA_DeleteOnClose, false);
     done(0);
-    progressDialog.show();
-    QApplication::processEvents();
+    if (!backgroundBin && !(reuseFile && backgroundAnalysis)) {
+        progressDialog.show();
+        QApplication::processEvents();
+    }
 
     // Install break + log callbacks BEFORE loadFile so r2's internal
     // r_cons_is_breaked() calls pump Qt events during file loading.
@@ -679,7 +810,8 @@ void InitialOptionsDialog::setupAndStartAnalysis()
             options.useVA,
             options.loadBinCache,
             options.loadBinInfo,
-            options.forceBinPlugin);
+            options.forceBinPlugin,
+            backgroundBin ? &binTask : nullptr);
         if (!fileLoaded) {
             restoreAnalysisCallbacks();
             progressDialog.hide();
@@ -691,26 +823,36 @@ void InitialOptionsDialog::setupAndStartAnalysis()
         }
     }
 
-    iaito->setCPU(options.arch, options.cpu, options.bits);
-    iaito->setConfig("anal.vars", options.analVars);
-    if (!options.os.isNull()) {
-        iaito->setConfig("asm.os", options.os);
+    if (!binTask) {
+        applyFileOptions(options, appendLog);
     }
-    if (!options.pdbFile.isNull()) {
-        appendLog(tr("Loading PDB file..."));
-        iaito->loadPDB(options.pdbFile);
-    }
-    if (!options.shellcode.isNull() && options.shellcode.size() / 2 > 0) {
-        appendLog(tr("Loading shellcode..."));
-        iaito->cmdRaw("wx " + options.shellcode);
-    }
-    if (options.endian != InitialOptions::Endianness::Auto) {
-        iaito->setEndianness(options.endian == InitialOptions::Endianness::Big);
-    }
-    iaito->cmdRaw("fs *");
-    if (!options.script.isNull()) {
-        appendLog(tr("Executing script..."));
-        iaito->loadScript(options.script);
+
+    if (binTask || backgroundAnalysis) {
+        // The progress widgets and their r2 callbacks belong to the GUI thread.
+        restoreAnalysisCallbacks();
+        progressDialog.hide();
+        if (!reuseFile) {
+            main->finalizeOpen(bool(binTask));
+        }
+        QApplication::setQuitOnLastWindowClosed(prevQuitOnLastClosed);
+        auto startAnalysis = [main, commands = options.analCmd]() {
+            if (!commands.isEmpty()) {
+                main->startBackgroundLoad(QSharedPointer<InitialLoadTask>::create(commands));
+            }
+        };
+        if (binTask) {
+            main->startBackgroundLoad(binTask, [main, options, iaito, startAnalysis]() {
+                applyFileOptions(options, [iaito](const QString &msg) { iaito->message(msg); });
+                iaito->getOpcodes();
+                iaito->updateSeek();
+                main->refreshAll();
+                startAnalysis();
+            });
+        } else if (!interrupted) {
+            startAnalysis();
+        }
+        deleteLater();
+        return;
     }
 
     if (!options.analCmd.empty()) {
@@ -765,56 +907,33 @@ void InitialOptionsDialog::on_okButton_clicked()
 
 QString InitialOptionsDialog::analysisDescription(int level)
 {
-    // TODO: replace this with meaningful descriptions
     switch (level) {
     case 0:
         return tr("No analysis");
     case 1:
-        return tr("Auto-Analysis (aa)");
+        return tr("Analyze symbols (aa)");
     case 2:
-        return tr("Call-Analysis (aac)");
+        return tr("Analyze function calls (aac)");
     case 3:
-        return tr("Advanced Analysis (aaa)");
+        return tr("Advanced analysis (aaa)");
     case 4:
-        return tr("Experimental Analysis (aaaa)");
+        return tr("Experimental analysis (aaaa)");
     case 5:
-        return tr("Cutting Edge Analysis (aaaaa)");
+        return tr("Unstable analysis (aaaaa)");
     case 6:
-        return tr("Custom Analysis Steps");
+        return tr("Custom analysis steps");
     default:
-        return tr("Unknown");
+        return {};
     }
 }
 
 void InitialOptionsDialog::on_analSlider_valueChanged(int value)
 {
-    ui->analDescription->setText(
-        tr("Level") + QStringLiteral(": %1").arg(analysisDescription(value)));
-    if (value == 0) {
-        ui->analCheckBox->setChecked(false);
-        ui->analCheckBox->setText(tr("Analysis: Disabled"));
-    } else {
-        ui->analCheckBox->setChecked(true);
-        ui->analCheckBox->setText(tr("Run Analysis"));
-        if (value == 6) {
-            ui->analoptionsFrame->setVisible(true);
-            ui->advancedAnlysisLine->setVisible(true);
-        } else {
-            ui->analoptionsFrame->setVisible(false);
-            ui->advancedAnlysisLine->setVisible(false);
-        }
-    }
-}
-
-void InitialOptionsDialog::on_AdvOptButton_clicked()
-{
-    if (ui->AdvOptButton->isChecked()) {
-        ui->hideFrame->setVisible(true);
-        ui->AdvOptButton->setArrowType(Qt::DownArrow);
-    } else {
-        ui->hideFrame->setVisible(false);
-        ui->AdvOptButton->setArrowType(Qt::RightArrow);
-    }
+    ui->analDescription->setText(analysisDescription(value));
+    ui->analCheckBox->setChecked(value != 0);
+    ui->varCheckBox->setEnabled(value != 0);
+    ui->stepsButton->setVisible(value == 6);
+    updateBackgroundOptions();
 }
 
 void InitialOptionsDialog::on_analCheckBox_clicked(bool checked)
@@ -822,7 +941,7 @@ void InitialOptionsDialog::on_analCheckBox_clicked(bool checked)
     if (!checked) {
         analLevel = ui->analSlider->value();
     }
-    ui->analSlider->setValue(checked ? analLevel : 0);
+    ui->analSlider->setValue(checked ? (analLevel > 0 ? analLevel : 3) : 0);
 }
 
 void InitialOptionsDialog::on_archComboBox_currentIndexChanged(int)
@@ -837,7 +956,7 @@ void InitialOptionsDialog::updatePDBLayout()
 
 void InitialOptionsDialog::on_pdbSelectButton_clicked()
 {
-    QFileDialog dialog(this);
+    QFileDialog dialog(ui->pdbSelectButton->window());
     dialog.setWindowTitle(tr("Select PDB file"));
     dialog.setNameFilters({tr("PDB file (*.pdb)"), tr("All files (*)")});
 
@@ -859,7 +978,7 @@ void InitialOptionsDialog::updateScriptLayout()
 
 void InitialOptionsDialog::on_scriptSelectButton_clicked()
 {
-    QFileDialog dialog(this);
+    QFileDialog dialog(ui->scriptSelectButton->window());
     dialog.setWindowTitle(tr("Select radare2 script file"));
     dialog.setNameFilters({tr("Script file (*.r2)"), tr("All files (*)")});
 

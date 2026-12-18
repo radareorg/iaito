@@ -21,6 +21,7 @@
 #include <QTimer>
 
 class AsyncTaskManager;
+class InitialLoadTask;
 class BasicInstructionHighlighter;
 class IaitoCore;
 class Decompiler;
@@ -318,7 +319,8 @@ public:
         int va = 0,
         bool bincache = false,
         bool loadbin = false,
-        const QString &forceBinPlugin = QString());
+        const QString &forceBinPlugin = QString(),
+        QSharedPointer<InitialLoadTask> *background = nullptr);
     bool tryFile(QString path, bool rw);
     bool mapFile(QString path, RVA mapaddr);
     void loadScript(const QString &scriptname);
@@ -859,6 +861,7 @@ signals:
 
 private:
     QString notes;
+    void finishFileLoad(ut64 loadAddr, bool haveMapAddr, bool haveEntry, int perms);
 
     /**
      * Internal reference to the RCore.

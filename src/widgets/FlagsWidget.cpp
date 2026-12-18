@@ -212,7 +212,24 @@ FlagsWidget::FlagsWidget(MainWindow *main)
 
     connect(Core(), &IaitoCore::flagsChanged, this, &FlagsWidget::flagsChanged);
     connect(Core(), &IaitoCore::codeRebased, this, &FlagsWidget::flagsChanged);
-    connect(Core(), &IaitoCore::refreshAll, this, &FlagsWidget::refreshFlagspaces);
+    auto *deferrer = createRefreshDeferrer([this]() { refreshFlagspaces(); });
+    connect(Core(), &IaitoCore::refreshAll, this, [this, deferrer]() {
+        if (deferrer->attemptRefresh(nullptr)) {
+            refreshFlagspaces();
+            return;
+        }
+        // Keep address completion available without parsing and sorting the full
+        // flag table in a hidden dock at each stage of a background load.
+        QStringList names;
+        r_flag_foreach(
+            Core()->core()->flags,
+            [](RFlagItem *flag, void *user) {
+                static_cast<QStringList *>(user)->append(QString::fromUtf8(flag->name));
+                return true;
+            },
+            &names);
+        this->main->refreshOmniBar(names);
+    });
     connect(Core(), &IaitoCore::commentsChanged, this, [this]() {
         qhelpers::emitColumnChanged(flags_model, FlagsModel::COMMENT);
     });

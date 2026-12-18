@@ -101,6 +101,7 @@ private slots:
     void updateAutoWrapColumns();
 
 private:
+    RefreshDeferrer *refreshDeferrer;
     QComboBox *modeCombo;
     QComboBox *rangeCombo;
     QSpinBox *columnsSpinBox;

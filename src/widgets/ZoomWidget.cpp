@@ -548,6 +548,7 @@ ZoomWidget::ZoomWidget(MainWindow *main)
     });
     mainLayout->addWidget(scrollArea);
 
+    refreshDeferrer = createRefreshDeferrer([this]() { fetchData(); });
     setWidget(mainWidget);
 
     connect(
@@ -654,6 +655,9 @@ void ZoomWidget::deserializeViewProperties(const QVariantMap &properties)
 
 void ZoomWidget::fetchData()
 {
+    if (!refreshDeferrer->attemptRefresh(nullptr)) {
+        return;
+    }
     QString mode = modeCombo->currentData().toString();
     QString range = rangeCombo->currentData().toString();
     int nblocks = blocksSpinBox->value();

@@ -31,6 +31,7 @@ private slots:
 
 private:
     std::unique_ptr<Ui::Dashboard> ui;
+    RefreshDeferrer *refreshDeferrer;
     void setPlainText(QLineEdit *textBox, const QString &text);
     void setBool(QLineEdit *textBox, const QJsonObject &jsonObject, const QString &key);
 

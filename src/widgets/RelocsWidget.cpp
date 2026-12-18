@@ -182,6 +182,7 @@ RelocsWidget::RelocsWidget(MainWindow *main)
     ui->treeView->sortByColumn(RelocsModel::NameColumn, Qt::AscendingOrder);
 
     connect(Core(), &IaitoCore::codeRebased, this, &RelocsWidget::refreshRelocs);
+    refreshDeferrer = createRefreshDeferrer([this]() { refreshRelocs(); });
     connect(Core(), &IaitoCore::refreshAll, this, &RelocsWidget::refreshRelocs);
     connect(Core(), &IaitoCore::commentsChanged, this, [this]() {
         qhelpers::emitColumnChanged(relocsModel, RelocsModel::CommentColumn);
@@ -196,6 +197,9 @@ RelocsWidget::~RelocsWidget()
 
 void RelocsWidget::refreshRelocs()
 {
+    if (!refreshDeferrer->attemptRefresh(nullptr)) {
+        return;
+    }
     relocsModel->beginResetModel();
     relocs = Core()->getAllRelocs();
     relocsModel->endResetModel();

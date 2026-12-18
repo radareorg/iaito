@@ -302,6 +302,7 @@ SOURCES += \
     dialogs/R2AiSettingsDialog.cpp \
     widgets/ZignaturesWidget.cpp \
     common/AsyncTask.cpp \
+    common/InitialLoadTask.cpp \
     common/BinaryPatchTask.cpp \
     common/DecompileTask.cpp \
     dialogs/AsyncTaskDialog.cpp \
@@ -541,6 +542,7 @@ HEADERS  += \
     dialogs/R2AiSettingsDialog.h \
     widgets/ZignaturesWidget.h \
     common/AsyncTask.h \
+    common/InitialLoadTask.h \
     common/BinaryPatchTask.h \
     common/DecompileTask.h \
     dialogs/AsyncTaskDialog.h \

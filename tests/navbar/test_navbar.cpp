@@ -6,6 +6,7 @@
 #include <QLabel>
 #include <QLayout>
 #include <QMenu>
+#include <QScopedValueRollback>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTest>
@@ -262,6 +263,28 @@ private slots:
             }
         }
         QCOMPARE(gradients, 1);
+    }
+
+    void marksAboveBlockLimit()
+    {
+        // Make the 4 KiB test map too large for p=mj.
+        QScopedValueRollback<ut32> limit(Core()->core()->blocksize_max, 1024);
+        QSettings settings;
+        settings.setValue("visualNavbarRange", "io.maps");
+        settings.setValue("visualNavbarLane1", "none");
+        VisualNavbar navbar(nullptr);
+        navbar.resize(900, navbar.sizeHint().height());
+        navbar.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&navbar));
+        auto *view = navbar.findChild<QGraphicsView *>();
+        QSet<QRgb> colors;
+        for (auto *item : view->scene()->items()) {
+            auto *rect = qgraphicsitem_cast<QGraphicsRectItem *>(item);
+            if (rect && rect->brush().gradient()) {
+                colors.insert(rect->brush().gradient()->stops().at(1).second.rgba());
+            }
+        }
+        QVERIFY(colors.size() > 1);
     }
 
     void metadataAndPermissions()

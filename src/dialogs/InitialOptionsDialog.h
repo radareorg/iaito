@@ -24,10 +24,12 @@ public:
     void setReuseCurrentFile(bool reuse) { reuseCurrentFile = reuse; }
     void setupAndStartAnalysis(/*int level, QList<QString> advanced*/);
 
+protected:
+    void showEvent(QShowEvent *event) override;
+
 private slots:
     void on_okButton_clicked();
     void on_analSlider_valueChanged(int value);
-    void on_AdvOptButton_clicked();
     void on_analCheckBox_clicked(bool checked);
     void on_archComboBox_currentIndexChanged(int index);
     void on_pdbSelectButton_clicked();
@@ -44,12 +46,13 @@ private:
 
     QString analysisDescription(int level);
     QString shellcode;
-    int analLevel;
+    int analLevel = 3;
     bool reuseCurrentFile = false;
     bool debugMode = false;
     QList<RAsmPluginDescription> asmPlugins;
 
     void updateCPUComboBox();
+    void updateBackgroundOptions();
     void savePersistentOptions();
     void restorePersistentOptions();
     struct AnalysisCommands
