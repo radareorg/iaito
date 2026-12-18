@@ -552,7 +552,8 @@ private slots:
             auto *scroll = dialog->findChild<QScrollArea *>("scrollArea");
             QTRY_COMPARE(scroll->horizontalScrollBar()->maximum(), 0);
             for (const auto &buttonName : {"okButton", "cancelButton", "AdvOptButton",
-                                           "backgroundBinCheckBox", "backgroundAnalysisCheckBox"}) {
+                                           "scriptButton", "backgroundBinCheckBox",
+                                           "backgroundAnalysisCheckBox"}) {
                 auto *button = dialog->findChild<QAbstractButton *>(buttonName);
                 QVERIFY(button && button->isVisible());
                 QVERIFY(!scroll->isAncestorOf(button));
@@ -561,7 +562,8 @@ private slots:
             }
             auto *advanced = dialog->findChild<QPushButton *>("AdvOptButton");
             auto *steps = dialog->findChild<QPushButton *>("stepsButton");
-            for (auto *button : {advanced, steps}) {
+            auto *script = dialog->findChild<QPushButton *>("scriptButton");
+            for (auto *button : {advanced, steps, script}) {
                 QVERIFY(button && button->isVisible());
                 if (button == steps) {
                     scroll->ensureWidgetVisible(button);
@@ -577,8 +579,10 @@ private slots:
                 QWidget *last;
                 if (button == advanced) {
                     panel->findChild<QCheckBox *>("pdbCheckBox")->setChecked(true);
-                    panel->findChild<QCheckBox *>("scriptCheckBox")->setChecked(true);
-                    last = panel->findChild<QPushButton *>("scriptSelectButton");
+                    last = panel->findChild<QPushButton *>("pdbSelectButton");
+                } else if (button == script) {
+                    last = panel->findChild<QLabel *>("scriptHint");
+                    QVERIFY(panel->findChild<QPlainTextEdit *>("scriptEditor")->isVisible());
                 } else {
                     last = area->findChildren<QCheckBox *>().last();
                 }

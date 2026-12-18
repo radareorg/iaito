@@ -2552,8 +2552,8 @@ void MainWindow::openNewFile(InitialOptions &options, bool skipOptionsDialog)
     }
     setFilename(options.filename);
 
-    /* Prompt to load filename.r2 script */
-    if (options.script.isEmpty()) {
+    // Load Options offers the companion script without a separate prompt.
+    if (skipOptionsDialog && options.script.isEmpty()) {
         QString script = QStringLiteral("%1.r2").arg(this->filename);
         if (r_file_exists(script.toStdString().data())) {
             QMessageBox mb;

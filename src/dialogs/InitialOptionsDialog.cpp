@@ -74,7 +74,7 @@ static void fitContents(QDialog *dialog, QScrollArea *scroll)
 }
 
 // Keep the controls alive between visits. Cancel only undoes edits made since opening the panel.
-static void setupOptionsDialog(
+static QDialog *setupOptionsDialog(
     QPushButton *button, QWidget *panel, const QString &title, const QList<QWidget *> &fields)
 {
     auto *dialog = new ResponsiveDialog(button->window());
@@ -103,6 +103,7 @@ static void setupOptionsDialog(
             field->metaObject()->userProperty().write(field, field->property("savedValue"));
         }
     });
+    return dialog;
 }
 
 InitialOptionsDialog::InitialOptionsDialog(MainWindow *main)
@@ -117,6 +118,7 @@ InitialOptionsDialog::InitialOptionsDialog(MainWindow *main)
     ui->scrollArea->setAttribute(Qt::WA_LayoutUsesWidgetRect);
     ui->writeCheckBox->setAttribute(Qt::WA_LayoutUsesWidgetRect);
     ui->AdvOptButton->setAttribute(Qt::WA_LayoutUsesWidgetRect);
+    ui->scriptButton->setAttribute(Qt::WA_LayoutUsesWidgetRect);
     const QString path = main->getFilename();
     const QString name = QFileInfo(path).fileName();
     auto font = ui->fileName->font();
@@ -222,15 +224,36 @@ InitialOptionsDialog::InitialOptionsDialog(MainWindow *main)
         ui->AdvOptButton, ui->advancedOptions, tr("Advanced Load Options"),
         {ui->archComboBox, ui->cpuComboBox, ui->bitsComboBox, ui->endiannessComboBox,
          ui->kernelComboBox, ui->formatComboBox, ui->entry_loadOffset, ui->entry_mapOffset,
-         ui->pdbCheckBox, ui->pdbLineEdit, ui->scriptCheckBox, ui->scriptLineEdit});
+         ui->pdbCheckBox, ui->pdbLineEdit});
 
     updatePDBLayout();
 
     connect(ui->pdbCheckBox, &QCheckBox::toggled, this, [this](bool) { updatePDBLayout(); });
 
-    updateScriptLayout();
-
-    connect(ui->scriptCheckBox, &QCheckBox::toggled, this, [this](bool) { updateScriptLayout(); });
+    ui->scriptEditor->setFont(Config()->getFont());
+    ui->scriptEditor->setMinimumHeight(100);
+    auto *scriptDialog = setupOptionsDialog(
+        ui->scriptButton, ui->scriptOptions, tr("Run Script on Open"),
+        {ui->scriptCheckBox, ui->scriptLineEdit, ui->scriptEditor});
+    connect(scriptDialog, &QDialog::accepted, this, &InitialOptionsDialog::updateScriptButton);
+    connect(ui->scriptLineEdit, &QLineEdit::textEdited, this, [this](const QString &path) {
+        ui->scriptCheckBox->setChecked(!path.isEmpty());
+    });
+    connect(ui->scriptLineEdit, &QLineEdit::textChanged, ui->scriptLineEdit, &QWidget::setToolTip);
+    auto *ok = scriptDialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+    auto validate = [this, ok, hint = ui->scriptHint->text()]() {
+        const QFileInfo file(ui->scriptLineEdit->text());
+        const bool valid = !ui->scriptCheckBox->isChecked() || (file.isFile() && file.isReadable());
+        ok->setEnabled(valid);
+        ui->scriptHint->setText(
+            valid ? hint : tr("Choose a readable file or uncheck “Run script file”."));
+    };
+    connect(ui->scriptCheckBox, &QCheckBox::toggled, this, validate);
+    connect(ui->scriptLineEdit, &QLineEdit::textChanged, this, validate);
+    connect(ui->scriptButton, &QPushButton::clicked, this, [this, validate]() {
+        validate();
+        ui->scriptEditor->setFocus();
+    });
 
     connect(ui->cancelButton, &QPushButton::clicked, this, &InitialOptionsDialog::reject);
 
@@ -360,13 +383,16 @@ void InitialOptionsDialog::loadOptions(const InitialOptions &options)
         }
     }
 
+    // A companion file is a suggestion, never permission to execute its contents.
+    const QString companion = main->getFilename() + QStringLiteral(".r2");
+    const bool found = options.script.isEmpty() && !reuseCurrentFile
+                       && !main->getFilename().isEmpty() && QFileInfo(companion).isFile();
+    ui->scriptEditor->clear();
+    ui->scriptCheckBox->setChecked(!options.script.isEmpty());
+    ui->scriptLineEdit->setText(found ? companion : options.script);
+    updateScriptButton();
     if (!options.script.isEmpty()) {
-        ui->scriptCheckBox->setChecked(true);
-        ui->scriptLineEdit->setText(options.script);
         analLevel = 0;
-    } else {
-        ui->scriptCheckBox->setChecked(false);
-        ui->scriptLineEdit->setText("");
     }
 
     ui->analSlider->setValue(analLevel);
@@ -520,7 +546,9 @@ QList<CommandDescription> InitialOptionsDialog::getSelectedAdvancedAnalCmds() co
 }
 
 static void applyFileOptions(
-    const InitialOptions &options, const std::function<void(const QString &)> &appendLog)
+    const InitialOptions &options,
+    const QString &scriptText,
+    const std::function<void(const QString &)> &appendLog)
 {
     auto *iaito = Core();
     iaito->setCPU(options.arch, options.cpu, options.bits);
@@ -540,9 +568,13 @@ static void applyFileOptions(
         iaito->setEndianness(options.endian == InitialOptions::Endianness::Big);
     }
     iaito->cmdRaw("fs *");
-    if (!options.script.isNull()) {
+    if (!options.script.isEmpty()) {
         appendLog(InitialOptionsDialog::tr("Executing script..."));
         iaito->loadScript(options.script);
+    }
+    if (!scriptText.trimmed().isEmpty()) {
+        appendLog(InitialOptionsDialog::tr("Running pasted commands..."));
+        r_core_cmd_lines(iaito->core(), scriptText.toUtf8().constData());
     }
 }
 
@@ -584,6 +616,7 @@ void InitialOptionsDialog::setupAndStartAnalysis()
     if (ui->scriptCheckBox->isChecked()) {
         options.script = ui->scriptLineEdit->text();
     }
+    const QString scriptText = ui->scriptEditor->toPlainText();
 
     options.endian = getSelectedEndianness();
     options.debug = debugMode;
@@ -824,7 +857,7 @@ void InitialOptionsDialog::setupAndStartAnalysis()
     }
 
     if (!binTask) {
-        applyFileOptions(options, appendLog);
+        applyFileOptions(options, scriptText, appendLog);
     }
 
     if (binTask || backgroundAnalysis) {
@@ -841,8 +874,9 @@ void InitialOptionsDialog::setupAndStartAnalysis()
             }
         };
         if (binTask) {
-            main->startBackgroundLoad(binTask, [main, options, iaito, startAnalysis]() {
-                applyFileOptions(options, [iaito](const QString &msg) { iaito->message(msg); });
+            main->startBackgroundLoad(binTask, [main, options, scriptText, iaito, startAnalysis]() {
+                applyFileOptions(
+                    options, scriptText, [iaito](const QString &msg) { iaito->message(msg); });
                 iaito->getOpcodes();
                 iaito->updateSeek();
                 main->refreshAll();
@@ -971,15 +1005,23 @@ void InitialOptionsDialog::on_pdbSelectButton_clicked()
     }
 }
 
-void InitialOptionsDialog::updateScriptLayout()
+void InitialOptionsDialog::updateScriptButton()
 {
-    ui->scriptWidget->setEnabled(ui->scriptCheckBox->isChecked());
+    if (ui->scriptCheckBox->isChecked() || !ui->scriptEditor->toPlainText().trimmed().isEmpty()) {
+        ui->scriptButton->setText(tr("Edit script…"));
+    } else if (ui->scriptLineEdit->text() == main->getFilename() + QStringLiteral(".r2")) {
+        ui->scriptButton->setText(tr("Script (.r2 found)…"));
+    } else {
+        ui->scriptButton->setText(tr("Script…"));
+    }
 }
 
 void InitialOptionsDialog::on_scriptSelectButton_clicked()
 {
     QFileDialog dialog(ui->scriptSelectButton->window());
     dialog.setWindowTitle(tr("Select radare2 script file"));
+    dialog.setFileMode(QFileDialog::ExistingFile);
+    dialog.setDirectory(QFileInfo(main->getFilename()).absolutePath());
     dialog.setNameFilters({tr("Script file (*.r2)"), tr("All files (*)")});
 
     if (!dialog.exec()) {
@@ -990,6 +1032,7 @@ void InitialOptionsDialog::on_scriptSelectButton_clicked()
 
     if (!fileName.isEmpty()) {
         ui->scriptLineEdit->setText(fileName);
+        ui->scriptCheckBox->setChecked(true);
     }
 }
 

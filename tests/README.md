@@ -40,7 +40,7 @@ The following suites cover additional core and widget behavior:
 | `graphcolors` | Native graph node backgrounds, assembly color themes, and custom node colors |
 | `graphlines` | Graph line styles, menu synchronization, live repainting, arrow directions, and image exports |
 | `hexpat` | Pattern availability, displayed values, and address navigation |
-| `initialload` | Advanced load options and stopping a background task before it starts |
+| `initialload` | Advanced load options, script files, pasted commands and stopping a queued load |
 | `ipad` | Offline static SDB preparation and universal iPhone/iPad bundle/resource verification (`python3 tests/ipad/test_package.py`) |
 | `memoryshortcuts` | Switching among disassembly, graph, and decompiler views |
 | `mobilemainwindow` | Mobile menus, address entry, panel grids, sidebar selection and single-tap seeking, rotation, edge swipes, opening files and layout recovery |

@@ -25,6 +25,11 @@ and then browse while the Functions panel fills in. Use **Stop** in the status
 bar to interrupt. These options apply to one open. The workers share the live
 radare2 session, so editing or running commands during loading can cause crashes.
 
+Use **Load Options → Script…** to choose a script file, paste radare2 commands,
+or both. If a companion file such as `sample.r2` exists beside `sample`, check
+**Run script file** to use it. When you open the binary, iaito runs the selected
+file first and the pasted commands second, after loading and before analysis.
+
 For touchscreens, select **Tablet** in **Settings → Appearance → Interface Theme**.
 This Adwaita-inspired light theme provides large controls and list rows, swipe scrolling with
 momentum and edge bounce, and long-press context menus. Swipe tab strips to scroll them

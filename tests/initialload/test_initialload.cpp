@@ -10,14 +10,20 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QSlider>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 #include <QToolButton>
 
 class InitialLoadTests : public QObject
@@ -64,28 +70,153 @@ private slots:
         auto *buttons = panel->findChild<QDialogButtonBox *>();
         auto *arch = panel->findChild<QComboBox *>("archComboBox");
         auto *cpu = panel->findChild<QComboBox *>("cpuComboBox");
-        auto *script = panel->findChild<QCheckBox *>("scriptCheckBox");
-        auto *path = panel->findChild<QLineEdit *>("scriptLineEdit");
+        auto *pdb = panel->findChild<QCheckBox *>("pdbCheckBox");
+        auto *path = panel->findChild<QLineEdit *>("pdbLineEdit");
         QVERIFY(!path->isEnabled());
         arch->setCurrentText("arm");
         cpu->setEditText("cortex-a9");
-        script->click();
+        pdb->click();
         QVERIFY(path->isEnabled());
-        path->setText("example.r2");
+        path->setText("example.pdb");
         buttons->button(QDialogButtonBox::Ok)->click();
         QTRY_VERIFY(!panel->isVisible());
         advanced->click();
-        QCOMPARE(path->text(), QString("example.r2"));
+        QCOMPARE(path->text(), QString("example.pdb"));
         arch->setCurrentText("x86");
         cpu->setEditText("different");
         path->clear();
-        script->click();
+        pdb->click();
         buttons->button(QDialogButtonBox::Cancel)->click();
         QTRY_VERIFY(!panel->isVisible());
         QCOMPARE(arch->currentText(), QString("arm"));
         QCOMPARE(cpu->currentText(), QString("cortex-a9"));
-        QVERIFY(script->isChecked() && path->isEnabled());
-        QCOMPARE(path->text(), QString("example.r2"));
+        QVERIFY(pdb->isChecked() && path->isEnabled());
+        QCOMPARE(path->text(), QString("example.pdb"));
+    }
+
+    void scriptOptions()
+    {
+        MainWindow window;
+        const QString fileName = settings.filePath("sample");
+        window.setFilename(fileName);
+        QFile companion(fileName + ".r2");
+        QVERIFY(companion.open(QFile::WriteOnly));
+        companion.close();
+        InitialOptionsDialog dialog(&window);
+        dialog.loadOptions(InitialOptions());
+        dialog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+        auto *button = dialog.findChild<QPushButton *>("scriptButton");
+        QVERIFY(button->text().contains(".r2"));
+        button->click();
+        auto *panel = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        QVERIFY(panel && panel->parentWidget() == &dialog);
+        QVERIFY(QTest::qWaitForWindowExposed(panel));
+        auto *buttons = panel->findChild<QDialogButtonBox *>();
+        auto *run = panel->findChild<QCheckBox *>("scriptCheckBox");
+        auto *path = panel->findChild<QLineEdit *>("scriptLineEdit");
+        auto *editor = panel->findChild<QPlainTextEdit *>("scriptEditor");
+        auto *ok = buttons->button(QDialogButtonBox::Ok);
+        QCOMPARE(path->text(), companion.fileName());
+        QVERIFY(!run->isChecked() && editor->isEnabled());
+        run->click();
+        path->setText("does-not-exist.r2");
+        QVERIFY(!ok->isEnabled());
+        path->setText(companion.fileName());
+        QVERIFY(ok->isEnabled());
+        const QString commands = "e asm.bytes=false\ne asm.comments=true";
+        editor->setPlainText(commands);
+        if (qEnvironmentVariableIsSet("IAITO_DIALOG_SCREENSHOTS")) {
+            panel->grab().save(qEnvironmentVariable("IAITO_DIALOG_SCREENSHOTS") + "/script.png");
+        }
+        ok->click();
+        QTRY_VERIFY(!panel->isVisible());
+        button->click();
+        editor->clear();
+        run->click();
+        path->clear();
+        buttons->button(QDialogButtonBox::Cancel)->click();
+        QTRY_VERIFY(!panel->isVisible());
+        QCOMPARE(editor->toPlainText(), commands);
+        QCOMPARE(path->text(), companion.fileName());
+        QVERIFY(run->isChecked());
+        InitialOptions options;
+        options.script = settings.filePath("explicit.r2");
+        dialog.loadOptions(options);
+        QCOMPARE(path->text(), options.script);
+        QVERIFY(run->isChecked() && editor->toPlainText().isEmpty());
+    }
+
+    void runScripts_data()
+    {
+        QTest::addColumn<bool>("background");
+        QTest::addColumn<bool>("useFile");
+        QTest::newRow("paste-only") << false << false;
+        QTest::newRow("file-then-paste") << true << true;
+    }
+
+    void browseScriptFile()
+    {
+        MainWindow window;
+        window.setFilename(settings.filePath("example"));
+        QFile script(settings.filePath("custom script.r2"));
+        QVERIFY(script.open(QFile::WriteOnly));
+        script.close();
+        InitialOptionsDialog dialog(&window);
+        dialog.loadOptions(InitialOptions());
+        dialog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+        dialog.findChild<QPushButton *>("scriptButton")->click();
+        auto *panel = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        QVERIFY(panel);
+        QTimer::singleShot(0, panel, [panel, &script]() {
+            auto *picker = panel->findChild<QFileDialog *>();
+            if (picker) {
+                picker->selectFile(script.fileName());
+                static_cast<QDialog *>(picker)->accept();
+                if (picker->isVisible()) {
+                    picker->reject();
+                }
+            }
+        });
+        dialog.findChild<QPushButton *>("scriptSelectButton")->click();
+        QCOMPARE(dialog.findChild<QLineEdit *>("scriptLineEdit")->text(),
+                 QDir::toNativeSeparators(script.fileName()));
+        QVERIFY(dialog.findChild<QCheckBox *>("scriptCheckBox")->isChecked());
+        panel->reject();
+        QVERIFY(dialog.findChild<QLineEdit *>("scriptLineEdit")->text().isEmpty());
+        QVERIFY(!dialog.findChild<QCheckBox *>("scriptCheckBox")->isChecked());
+    }
+
+    void runScripts()
+    {
+        QFETCH(bool, background);
+        QFETCH(bool, useFile);
+        QTemporaryDir directory;
+        const QString binary = directory.filePath("test binary");
+        const QString source = QFileInfo::exists("/usr/bin/true") ? "/usr/bin/true"
+                                                                  : qApp->applicationFilePath();
+        QVERIFY(QFile::copy(source, binary));
+        QFile companion(binary + ".r2");
+        QVERIFY(companion.open(QFile::WriteOnly));
+        companion.write("f load_file_marker = 0x1234\n");
+        companion.close();
+        MainWindow window;
+        window.setFilename(binary);
+        auto *dialog = new InitialOptionsDialog(&window);
+        dialog->loadOptions(InitialOptions());
+        dialog->findChild<QSlider *>("analSlider")->setValue(0);
+        dialog->findChild<QCheckBox *>("backgroundBinCheckBox")->setChecked(background);
+        dialog->findChild<QCheckBox *>("scriptCheckBox")->setChecked(useFile);
+        auto *editor = dialog->findChild<QPlainTextEdit *>("scriptEditor");
+        editor->setPlainText(
+            QString("f load_line_one = %1\nf load_line_two = load_line_one+1")
+                .arg(useFile ? "load_file_marker" : "0x1234"));
+        dialog->findChild<QPushButton *>("okButton")->click();
+        QTRY_VERIFY(!window.findChild<QToolButton *>("stopBackgroundLoad"));
+        QCOMPARE(bool(r_flag_get(Core()->core()->flags, "load_file_marker")), useFile);
+        QCOMPARE(Core()->math("load_line_two"), RVA(0x1235));
+        Core()->cmd("f- load_file_marker; f- load_line_one; f- load_line_two; o-*");
     }
 
     void stopBeforeStart()

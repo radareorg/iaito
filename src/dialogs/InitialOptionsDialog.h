@@ -36,7 +36,6 @@ private slots:
     void on_scriptSelectButton_clicked();
 
     void updatePDBLayout();
-    void updateScriptLayout();
 
 private:
     std::unique_ptr<Ui::InitialOptionsDialog> ui;
@@ -53,6 +52,7 @@ private:
 
     void updateCPUComboBox();
     void updateBackgroundOptions();
+    void updateScriptButton();
     void savePersistentOptions();
     void restorePersistentOptions();
     struct AnalysisCommands
